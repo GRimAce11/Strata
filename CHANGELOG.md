@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **`assertMigrationSnapshot` recorded rows without field values.** It read
+  `@Model` objects with `Mirror`, but the macro keeps values in the model's
+  backing data, so every row's `fields` was empty and snapshots could not
+  catch a migration that changed data. Values are now read through each
+  model's `schemaMetadata` key paths. **Existing snapshot files must be
+  re-recorded**: delete them and run the tests twice.
+
 ## [0.4.0] — 2026-12-03
 
 ### Fixed

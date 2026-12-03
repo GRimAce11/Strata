@@ -23,6 +23,8 @@ internal import XCTest
 /// - Relationship properties (other `PersistentModel` instances) are
 ///   omitted — their persistent IDs change between test runs.
 /// - All other scalar values use `String(describing:)`.
+/// - Values are read through each model's `schemaMetadata` key paths, so
+///   every persisted attribute appears under its property name.
 public func assertMigrationSnapshot<S: VersionedSchema>(
     fixture fixtureURL: URL,
     through finalSchema: S.Type,
@@ -83,7 +85,8 @@ public func assertMigrationSnapshot<S: VersionedSchema>(
 /// - Entities are sorted by their stable persistent key (entity name + Z_PK).
 /// - Date, UUID, and URL values use stable formatters.
 /// - Relationship properties are omitted.
-private func snapshotJSON<S: VersionedSchema>(
+/// Internal (not private) so tests can check the serialized output.
+func snapshotJSON<S: VersionedSchema>(
     from context: ModelContext,
     schema: S.Type
 ) throws -> Data {
@@ -108,6 +111,7 @@ private func fetchAndSerialize<T: PersistentModel>(
     type: T.Type,
     in context: ModelContext
 ) throws -> [SnapshotRow] {
+    let properties = try snapshotProperties(of: type)
     let objects = try context.fetch(FetchDescriptor<T>())
     let dateFormatter: ISO8601DateFormatter = {
         let f = ISO8601DateFormatter()
@@ -116,14 +120,16 @@ private func fetchAndSerialize<T: PersistentModel>(
     }()
     return objects.map { obj in
         var fields: [String: String] = [:]
-        for child in Mirror(reflecting: obj).children {
-            guard let label = child.label, !label.hasPrefix("_") else { continue }
-            // Serialize with stable, OS-version-independent formatters.
-            // stableValue returns nil for relationship properties (class instances)
-            // which are omitted from the snapshot — their identifiers change
-            // between test runs and cross-entity ordering is unpredictable.
-            if let value = stableValue(child.value, dateFormatter: dateFormatter) {
-                fields[label] = value
+        for property in properties {
+            // Read through the model's own getter. Mirror can't be used on
+            // the model itself: the @Model macro keeps values in its backing
+            // data, and the stored `_name` peers are empty placeholders.
+            // stableValue returns nil for relationship values (class
+            // instances), which are omitted — their identifiers change
+            // between test runs.
+            let value = obj[keyPath: property.keyPath] as Any
+            if let text = stableValue(value, dateFormatter: dateFormatter) {
+                fields[property.name] = text
             }
         }
         return SnapshotRow(
@@ -133,8 +139,45 @@ private func fetchAndSerialize<T: PersistentModel>(
     }
 }
 
-/// Serialize `value` to a stable, OS-independent string.
-/// Returns `nil` for class-type values (PersistentModel relationships).
+private struct SnapshotProperty {
+    let name: String
+    let keyPath: AnyKeyPath
+}
+
+private struct SnapshotUnreadableModel: Error, CustomStringConvertible {
+    let model: String
+    var description: String {
+        "assertMigrationSnapshot could not read the properties of \(model) from its " +
+        "schemaMetadata. Please report this with your Xcode version."
+    }
+}
+
+/// The persisted properties of `T`, from the `schemaMetadata` the @Model
+/// macro generates. `Schema.PropertyMetadata` exposes only an initializer
+/// (`init(name:keypath:defaultValue:metadata:)`), so its stored `name` and
+/// `keypath` are read by reflection.
+private func snapshotProperties<T: PersistentModel>(of type: T.Type) throws -> [SnapshotProperty] {
+    let properties: [SnapshotProperty] = T.schemaMetadata.compactMap { metadata in
+        var name: String?
+        var keyPath: AnyKeyPath?
+        for child in Mirror(reflecting: metadata).children {
+            switch child.label {
+            case "name":    name = child.value as? String
+            case "keypath": keyPath = child.value as? AnyKeyPath
+            default:        break
+            }
+        }
+        guard let name, let keyPath else { return nil }
+        return SnapshotProperty(name: name, keyPath: keyPath)
+    }
+    // A model with metadata but no readable properties means the reflection
+    // above no longer matches SwiftData; fail instead of recording empty rows.
+    if properties.isEmpty && !T.schemaMetadata.isEmpty {
+        throw SnapshotUnreadableModel(model: String(describing: type))
+    }
+    return properties
+}
+
 private func stableValue(_ value: Any, dateFormatter: ISO8601DateFormatter) -> String? {
     // Stable formatters for types whose String(describing:) varies by OS/locale.
     if let date = value as? Date { return dateFormatter.string(from: date) }
@@ -148,8 +191,13 @@ private func stableValue(_ value: Any, dateFormatter: ISO8601DateFormatter) -> S
         return stableValue(child.value, dateFormatter: dateFormatter)
     }
 
-    // Class-type values are PersistentModel relationships — skip them.
+    // Class-type values are PersistentModel relationships — skip them,
+    // and to-many relationships (collections of model objects) likewise.
     if mirror.displayStyle == .class { return nil }
+    if mirror.displayStyle == .collection || mirror.displayStyle == .set,
+       mirror.children.contains(where: { Mirror(reflecting: $0.value).displayStyle == .class }) {
+        return nil
+    }
 
     return String(describing: value)
 }
