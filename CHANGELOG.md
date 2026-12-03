@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Crash recovery restored the backup again on every launch.** A
+  `crashRecoveryApplied` entry did not close the interrupted plan, so each
+  later launch rolled the store back and discarded newer data. Recovery now
+  runs once per interruption.
+- **Crash recovery could restore an unrelated backup.** It used the newest
+  backup on disk; it now restores only the backup the journal recorded for
+  the interrupted plan, and closes the plan (`crashRecoverySkipped`) when
+  there is none.
+- **A throwing `preMigration` hook looked like a crash** on the next launch.
+  It now rolls back (when the safety level allows) and closes the plan; the
+  hook's error is still rethrown unchanged.
+- **Rollback failed for store URLs without an extension**: the `-wal`/`-shm`
+  paths and the store file itself were computed with an added `.store`.
+- **Two backups in the same second collided**; backup directory names now
+  carry a short unique suffix.
+
 ### Added
 
 - **CloudKit-synced store support** — `SafeModelContainer.make` now accepts a

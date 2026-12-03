@@ -36,7 +36,10 @@ package struct BackupManager {
             at: backupRoot, withIntermediateDirectories: true
         )
         let stamp = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "-")
-        let dir = backupRoot.appending(path: "backup-\(stamp)", directoryHint: .isDirectory)
+        // The timestamp has one-second resolution; the suffix keeps two
+        // backups taken in the same second from colliding.
+        let suffix = UUID().uuidString.prefix(8)
+        let dir = backupRoot.appending(path: "backup-\(stamp)-\(suffix)", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false)
 
         do {
@@ -99,14 +102,13 @@ package struct BackupManager {
         }
     }
 
+    /// The store file and SQLite's `-wal` / `-shm` companions, which are
+    /// named by appending to the full store path (with or without extension).
     private func storeAndCompanions() -> [URL] {
-        let base = storeURL.deletingPathExtension()
-        let ext = storeURL.pathExtension
-        let suffix = ext.isEmpty ? "" : ".\(ext)"
-        return [
-            base.appendingPathExtension(ext.isEmpty ? "store" : ext),
-            URL(fileURLWithPath: base.path + suffix + "-wal"),
-            URL(fileURLWithPath: base.path + suffix + "-shm"),
+        [
+            storeURL,
+            URL(fileURLWithPath: storeURL.path + "-wal"),
+            URL(fileURLWithPath: storeURL.path + "-shm"),
         ]
     }
 }

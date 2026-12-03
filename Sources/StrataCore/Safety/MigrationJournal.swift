@@ -44,6 +44,10 @@ package struct MigrationJournal: Sendable {
         case rollbackStarted(planID: String, reason: String)
         case rollbackCompleted(planID: String)
         case crashRecoveryApplied(priorPlanID: String, restoredFrom: String)
+        /// An interrupted migration was found but its own backup was missing,
+        /// so nothing was restored. Closes the plan so the next launch does
+        /// not report it again.
+        case crashRecoverySkipped(priorPlanID: String, reason: String)
 
         var planID: String {
             switch self {
@@ -53,7 +57,8 @@ package struct MigrationJournal: Sendable {
                  .rollbackStarted(let id, _),
                  .rollbackCompleted(let id):
                 return id
-            case .crashRecoveryApplied(let id, _):
+            case .crashRecoveryApplied(let id, _),
+                 .crashRecoverySkipped(let id, _):
                 return id
             }
         }
@@ -66,6 +71,7 @@ package struct MigrationJournal: Sendable {
             case .rollbackStarted:        return "rollbackStarted"
             case .rollbackCompleted:      return "rollbackCompleted"
             case .crashRecoveryApplied:   return "crashRecoveryApplied"
+            case .crashRecoverySkipped:   return "crashRecoverySkipped"
             }
         }
 
@@ -83,6 +89,8 @@ package struct MigrationJournal: Sendable {
                 return [:]
             case .crashRecoveryApplied(_, let path):
                 return ["restoredFrom": path]
+            case .crashRecoverySkipped(_, let reason):
+                return ["reason": reason]
             }
         }
     }
@@ -151,27 +159,42 @@ package struct MigrationJournal: Sendable {
 
     /// Find the `planID` of any migration that started but never completed.
     ///
-    /// Returns `nil` if the journal is empty or all migrations have a
-    /// completion (or rollback) record. A non-nil result means the prior
-    /// launch crashed or was killed mid-migration.
+    /// Returns `nil` if the journal is empty or every migration has a
+    /// completion, rollback or crash-recovery record. A non-nil result means
+    /// the prior launch crashed or was killed mid-migration. When several
+    /// plans are open, the most recently started one is returned.
     package func findIncompletePlanID() -> String? {
-        let entries = load()
-        var started: [String: Entry] = [:]   // planID → start entry
-        var finished: Set<String> = []        // planIDs with completion record
+        findIncompletePlanIDs().last
+    }
 
-        for entry in entries {
+    /// Every `planID` that started but never finished, oldest first.
+    package func findIncompletePlanIDs() -> [String] {
+        var startedOrder: [String] = []   // planIDs in start order
+        var finished: Set<String> = []    // planIDs with a terminal record
+
+        for entry in load() {
             switch entry.event {
             case "migrationStarted":
-                started[entry.planID] = entry
-            case "migrationCompleted", "rollbackCompleted":
+                startedOrder.append(entry.planID)
+            case "migrationCompleted", "rollbackCompleted",
+                 "crashRecoveryApplied", "crashRecoverySkipped":
                 finished.insert(entry.planID)
             default:
                 break
             }
         }
 
-        // Any planID that started but never finished
-        return started.keys.first(where: { !finished.contains($0) })
+        return startedOrder.filter { !finished.contains($0) }
+    }
+
+    /// The backup directory recorded for `planID`, if any.
+    ///
+    /// Recovery must restore this backup and no other: an older backup
+    /// belongs to an earlier migration and would discard everything written
+    /// since then.
+    package func backupPath(forPlanID planID: String) -> String? {
+        load().last(where: { $0.planID == planID && $0.event == "backupCreated" })?
+            .detail["backupPath"]
     }
 
     // MARK: - Maintenance
@@ -188,8 +211,6 @@ package struct MigrationJournal: Sendable {
         let entries = load()
         guard !entries.isEmpty else { return }
 
-        let cutoff = ISO8601DateFormatter()
-        cutoff.formatOptions = [.withInternetDateTime]
         let thresholdDate = Date().addingTimeInterval(-Double(days) * 86_400)
         let threshold = Self.makeISO8601().string(from: thresholdDate)
 

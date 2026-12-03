@@ -16,9 +16,10 @@ import Foundation
 ///
 /// ## Recovery strategy
 ///
-/// If a pre-migration backup exists, the coordinator restores it and writes a
-/// `crashRecoveryApplied` journal entry. If no backup is available (e.g. the
-/// migration was running with `.safety = .none`), it logs an error and allows
+/// If the journal recorded a backup for the interrupted plan and it still
+/// exists, the coordinator restores it and writes a `crashRecoveryApplied`
+/// entry. If not (e.g. the migration was running with `.safety = .none`), it
+/// writes `crashRecoverySkipped`, logs a fault and allows
 /// SwiftData to open the potentially-inconsistent store — the store may be
 /// unreadable, in which case SwiftData will surface its own error.
 package struct MigrationRecoveryCoordinator: Sendable {
@@ -46,11 +47,17 @@ package struct MigrationRecoveryCoordinator: Sendable {
     /// is found. Safe to call on every launch — returns immediately when no
     /// recovery is needed.
     ///
+    /// Only the backup recorded for the interrupted plan is restored. Every
+    /// open plan is closed in the journal, so recovery runs at most once per
+    /// interruption.
+    ///
     /// - Throws: ``MigrationError/rollbackFailed`` if a backup exists but the
-    ///   restore operation itself fails.
+    ///   restore operation itself fails. The plan stays open, so the next
+    ///   launch tries again.
     @discardableResult
     package func checkAndRecover() throws -> RecoveryResult {
-        guard let incompletePlanID = journal.findIncompletePlanID() else {
+        let openPlanIDs = journal.findIncompletePlanIDs()
+        guard let incompletePlanID = openPlanIDs.last else {
             return .noRecoveryNeeded
         }
 
@@ -58,52 +65,45 @@ package struct MigrationRecoveryCoordinator: Sendable {
             "[Strata] Incomplete migration detected (planID: \(incompletePlanID, privacy: .public)) — prior launch likely crashed mid-migration. Attempting recovery."
         )
 
-        // Try the most recent backup
-        if let latestBackup = backupManager.latestAvailableBackup() {
-            StrataLog.safety.notice(
-                "[Strata] Restoring from backup: \(latestBackup.path, privacy: .public)"
-            )
-            try backupManager.restore(from: latestBackup)
-
-            journal.append(.crashRecoveryApplied(
-                priorPlanID: incompletePlanID,
-                restoredFrom: latestBackup.path
+        // Older open plans (left by earlier versions of this journal logic)
+        // are superseded by the most recent one; close them without restoring.
+        for olderID in openPlanIDs.dropLast() {
+            journal.append(.crashRecoverySkipped(
+                priorPlanID: olderID,
+                reason: "superseded by later plan \(incompletePlanID)"
             ))
-
-            StrataLog.safety.notice(
-                "[Strata] Crash recovery complete — store restored to pre-migration state."
-            )
-            return .recoveredFromBackup(backupURL: latestBackup)
         }
 
-        // No backup — log a fault and let SwiftData try to open the store.
-        // SwiftData will surface its own error if the store is unreadable.
+        // Restore the backup taken for this plan, never a newer or older one.
+        if let path = journal.backupPath(forPlanID: incompletePlanID) {
+            let backupURL = URL(fileURLWithPath: path, isDirectory: true)
+            if FileManager.default.fileExists(atPath: backupURL.path) {
+                StrataLog.safety.notice(
+                    "[Strata] Restoring from backup: \(backupURL.path, privacy: .public)"
+                )
+                try backupManager.restore(from: backupURL)
+
+                journal.append(.crashRecoveryApplied(
+                    priorPlanID: incompletePlanID,
+                    restoredFrom: backupURL.path
+                ))
+
+                StrataLog.safety.notice(
+                    "[Strata] Crash recovery complete — store restored to pre-migration state."
+                )
+                return .recoveredFromBackup(backupURL: backupURL)
+            }
+        }
+
+        // No backup for this plan — log a fault, close the plan so it is not
+        // reported on every launch, and let SwiftData try to open the store.
         StrataLog.safety.fault(
             "[Strata] Crash recovery failed — no backup found for incomplete migration (planID: \(incompletePlanID, privacy: .public)). Store may be inconsistent. Use safety: .backupAndRollback to enable automatic recovery."
         )
+        journal.append(.crashRecoverySkipped(
+            priorPlanID: incompletePlanID,
+            reason: "no backup recorded for this plan"
+        ))
         return .noBackupAvailable(priorPlanID: incompletePlanID)
-    }
-}
-
-// MARK: - BackupManager extension
-
-extension BackupManager {
-    /// Return the URL of the most recently created backup directory,
-    /// or `nil` if the backup root does not exist or is empty.
-    package func latestAvailableBackup() -> URL? {
-        guard let entries = try? FileManager.default.contentsOfDirectory(
-            at: backupRoot,
-            includingPropertiesForKeys: [.creationDateKey]
-        ) else { return nil }
-
-        return entries
-            .compactMap { url -> (URL, Date)? in
-                let values = try? url.resourceValues(forKeys: [.creationDateKey])
-                guard let created = values?.creationDate else { return nil }
-                return (url, created)
-            }
-            .sorted { $0.1 > $1.1 }   // most recent first
-            .first?
-            .0
     }
 }

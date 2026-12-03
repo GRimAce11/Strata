@@ -136,14 +136,35 @@ public enum SafeModelContainer {
             journal.append(.backupCreated(planID: planID, backupPath: backup.path))
         }
 
-        // 6. Pre-migration hook.
+        // Closes this plan in the journal after a failure, restoring the
+        // backup first when the safety level allows. Without the closing
+        // entry the next launch would treat the failure as a crash.
+        func rollBack(reason: String) throws {
+            journal.append(.rollbackStarted(planID: planID, reason: reason))
+            if effectiveSafety == .backupAndRollback, let backup {
+                StrataLog.safety.error(
+                    "[Strata] Migration failed; rolling back from \(backup.path, privacy: .public)"
+                )
+                try BackupManager(storeURL: storeURL).restore(from: backup)
+            }
+            journal.append(.rollbackCompleted(planID: planID))
+        }
+
+        // 6. Pre-migration hook. It receives the store URL and may have
+        //    written to the store, so a failure rolls back like a failed
+        //    migration. The hook's own error is rethrown unchanged.
         if let pre = plan.preMigration {
             let ctx = MigrationPlan.HookContext(
                 storeURL: storeURL,
                 sourceVersion: sourceVersion,
                 destinationVersion: destinationVersion
             )
-            try pre(ctx)
+            do {
+                try pre(ctx)
+            } catch {
+                try rollBack(reason: "preMigration hook failed: \(error)")
+                throw error
+            }
         }
 
         // 7. Build the SwiftData-native plan and container.
@@ -182,19 +203,9 @@ public enum SafeModelContainer {
                 }
             )
         } catch {
-            // Migration itself failed — write rollback journal entries, then
-            // restore from backup if safety level allows.
-            journal.append(.rollbackStarted(
-                planID: planID,
-                reason: "migration failed: \(error)"
-            ))
-            if effectiveSafety == .backupAndRollback, let backup {
-                StrataLog.safety.error(
-                    "[Strata] Migration failed; rolling back from \(backup.path, privacy: .public)"
-                )
-                try BackupManager(storeURL: storeURL).restore(from: backup)
-            }
-            journal.append(.rollbackCompleted(planID: planID))
+            // Migration itself failed — restore from backup if the safety
+            // level allows, and close the plan in the journal.
+            try rollBack(reason: "migration failed: \(error)")
             throw MigrationError.migrationFailed(underlying: error, backupAvailableAt: backup)
         }
 
