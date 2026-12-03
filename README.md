@@ -48,6 +48,8 @@ let container = try await SafeModelContainer.make(
 | Rename without data loss | ✅ | ❌ (silent drop) |
 | Automatic store backup | ✅ | ❌ |
 | Rollback on failure | ✅ | ❌ |
+| Recovery after a crash mid-migration | ✅ | ❌ |
+| CloudKit-aware safety (no rollback after sync) | ✅ | ❌ |
 | Post-condition assertions | ✅ | ❌ |
 | Fixture-based migration tests | ✅ | ❌ |
 | Snapshot diff assertions | ✅ | ❌ |
@@ -168,7 +170,8 @@ let container = try await SafeModelContainer.make(
 
 On failure Strata restores the store from the backup and throws
 `MigrationError.migrationFailed(underlying:backupAvailableAt:)` — the app
-starts again from a known-good state.
+starts again from a known-good state. If the app is killed mid-migration, the
+next launch restores the backup automatically (see [Crash recovery](#crash-recovery)).
 
 ## Operations
 
@@ -279,17 +282,48 @@ MigrationPlan(
 
 ## Safety layer
 
-`SafeModelContainer.make` lifecycle with `safety: .backupAndRollback`:
+What `SafeModelContainer.make` does, with the default
+`safety: .backupAndRollback`:
 
-1. **Validate** the plan structurally (schemas listed, stages adjacent).
-2. **Back up** the `.store` file and its `-wal`/`-shm` companions to
-   `.strata-backups/backup-<timestamp>/` next to the store.
-3. Run `preMigration` hook.
-4. **Migrate** via SwiftData (operations execute inside `didMigrate`).
-5. Run `postMigration` hook.
-6. **Prune** backups older than 7 days.
-7. On any error: **restore** from backup, throw
-   `MigrationError.migrationFailed(underlying:backupAvailableAt:)`.
+1. **Recover** from an interrupted migration, if the previous launch left one
+   (see below).
+2. **Validate** the plan: every schema is listed, stages are adjacent, and no
+   declared version is skipped.
+3. **Back up** the store to `.strata-backups/backup-<timestamp>-<id>/` next to
+   it, using SQLite's online backup API. The copy is a single consistent file,
+   even if the store has an un-checkpointed `-wal`.
+4. Run the `preMigration` hook. If it throws, the store is restored.
+5. **Migrate** through SwiftData. Operations run inside `willMigrate` /
+   `didMigrate`, assertions last.
+6. If the store was already current, **discard** the backup, so you don't
+   collect one per launch. Otherwise **prune** backups older than 7 days.
+7. Run the `postMigration` hook. A failure here throws
+   `MigrationError.postMigrationHookFailed` but does not roll back, because the
+   migration itself succeeded.
+
+If step 4 or 5 throws, Strata **restores** the backup and throws
+`MigrationError.migrationFailed(underlying:backupAvailableAt:)`, so the next
+launch starts from the pre-migration store.
+
+| `safety:` | Backup | Rollback on error |
+|---|:-:|:-:|
+| `.backupAndRollback` (default) | ✅ | ✅ |
+| `.backupOnly` | ✅ | ❌ (backup kept for manual recovery) |
+| `.none` | ❌ | ❌ |
+
+### Crash recovery
+
+A `catch` block can't help if the app is killed mid-migration by a crash,
+jetsam or a dead battery. So Strata writes a small journal next to the store
+(`<store>.strata-journal`, one JSON line per event): migration started,
+backup created, migration completed or rolled back.
+
+At the start of every `SafeModelContainer.make`, Strata reads the journal. If
+a migration started and never finished, it restores **the backup taken for
+that migration** (never an older or newer one), records the recovery, and
+continues. Each interruption is recovered once. If there is no backup for it
+(for example with `safety: .none`), Strata logs a fault and lets SwiftData open
+the store as it is.
 
 ### Dry run
 
@@ -445,8 +479,8 @@ Schema diff: SchemaV2 → SchemaV3
 
 Strata **never infers renames** — a property going from `body` to `content`
 always shows as a removal plus an addition. Heuristic rename inference produces
-destructive false positives; in Strata renames are always user-declared via
-`Rename(\.old, to: \.new)`.
+destructive false positives; in Strata renames are always user-declared with
+`Rename(_:to:sourceKey:destinationKey:)`.
 
 ### `strata` CLI
 
@@ -464,7 +498,7 @@ strata store-diff OldApp.store NewApp.store
 ## Architecture
 
 ```
-StrataCore        — DSL types, operations, SafeModelContainer, backup/rollback
+StrataCore        — DSL types, operations, SafeModelContainer, backup/rollback, crash recovery
 StrataTesting     — MigrationTestCase, fixture/migrate helpers, snapshot assertions
 StrataInspect     — SchemaDiff, MigrationReport, StoreIntrospector (full SQLite backend)
 StrataCLI         — strata binary; inspect / diff / drift / store-diff subcommands
@@ -487,9 +521,10 @@ MigrationPlan
 ```
 
 The bridge to SwiftData's static `SchemaMigrationPlan` protocol lives in
-`_StrataAppleBridge` — a thread-safe global slot that holds the runtime stages
-for the duration of a single `ModelContainer` initialisation. Concurrent
-migrations serialise through the bridge's lock.
+`_StrataAppleBridge` — a global slot that holds the runtime stages for the
+duration of a single `ModelContainer` initialisation. Concurrent migrations
+queue through an actor (`MigrationRuntime`), so only one of them uses the slot
+at a time.
 
 ## Known limitations
 
@@ -505,8 +540,9 @@ model types cannot coexist in a single `ModelContext`; a Sendable intermediate
 value bridges the two phases.
 
 **Rename inference is not provided.** Strata never guesses that `body →
-content` is a rename. Write `Rename(\.body, to: \.content)` explicitly — it
-is one line.
+content` is a rename. Declare it with `Rename(\PostV2.body, to: \PostV3.content,
+sourceKey: \PostV2.id, destinationKey: \PostV3.id)`. The models need a stable
+id that has the same value in both versions.
 
 **CloudKit-synced stores** are supported with one constraint: Strata
 automatically downgrades `safety: .backupAndRollback` to `safety: .backupOnly`
@@ -553,6 +589,7 @@ to load your `@Model` types at runtime.
 - [x] `HookContext.sourceVersion` reads real schema version from store metadata
 - [x] CloudKit-synced store support — `cloudKitDatabase:` parameter, auto-downgrade to `.backupOnly`
 - [x] `CapturableObservable` protocol + `captureProperties(of:)` + `assertObservableState(of:matches:)` in `StrataTesting`
+- [x] Migration journal and crash recovery; actor-serialized migrations (0.4.0)
 
 ## Examples
 
