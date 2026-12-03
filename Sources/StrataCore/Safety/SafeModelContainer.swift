@@ -102,11 +102,10 @@ public enum SafeModelContainer {
 
         // Container setup, shared by the fast path and the migration path.
         // SwiftData requires a SchemaMigrationPlan-conforming TYPE (not a
-        // value), so runtime stages are installed into the static bridge for
+        // value), so the plan's stages are installed into the static bridge for
         // the duration of ModelContainer.init. MigrationRuntime serializes
         // this via actor isolation — only one migration holds the bridge slot
         // at a time; others wait in the actor queue.
-        let appleStages = SchemaMigrationPlanFactory.stages(for: plan)
         let primary = ModelConfiguration(schema: schema, url: storeURL, cloudKitDatabase: cloudKitDatabase ?? .none)
 
         // Strip any caller-supplied configuration whose URL matches storeURL.
@@ -121,9 +120,12 @@ public enum SafeModelContainer {
         }
 
         func openContainer() async throws -> ModelContainer {
+            // Build the stages here, not once outside: `MigrationStage` isn't
+            // Sendable, so each call must send its own, freshly made value to
+            // the actor (Swift 6.0/6.1 reject sending a captured one).
             try await MigrationRuntime.shared.perform(
                 schemas: plan.schemas,
-                stages: appleStages,
+                stages: SchemaMigrationPlanFactory.stages(for: plan),
                 _MigrationWorkBox {
                     try ModelContainer(
                         for: schema,
