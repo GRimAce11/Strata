@@ -72,7 +72,7 @@ Add Strata to your `Package.swift`:
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/GRimAce11/Strata", from: "0.4.0"),
+    .package(url: "https://github.com/GRimAce11/Strata", from: "0.5.0"),
 ],
 targets: [
     .target(name: "MyApp",      dependencies: ["StrataCore"]),
@@ -289,14 +289,18 @@ What `SafeModelContainer.make` does, with the default
    (see below).
 2. **Validate** the plan: every schema is listed, stages are adjacent, and no
    declared version is skipped.
+   - **Fast path:** if the store already records the destination schema's
+     `versionIdentifier`, there is nothing to migrate. Strata opens the
+     container directly and stops here: no backup, no journal writes, no
+     hooks. This is what happens on almost every launch.
 3. **Back up** the store to `.strata-backups/backup-<timestamp>-<id>/` next to
    it, using SQLite's online backup API. The copy is a single consistent file,
    even if the store has an un-checkpointed `-wal`.
 4. Run the `preMigration` hook. If it throws, the store is restored.
 5. **Migrate** through SwiftData. Operations run inside `willMigrate` /
    `didMigrate`, assertions last.
-6. If the store was already current, **discard** the backup, so you don't
-   collect one per launch. Otherwise **prune** backups older than 7 days.
+6. If SwiftData turned out to have nothing to do, **discard** the backup.
+   Otherwise **prune** backups older than 7 days and compact the journal.
 7. Run the `postMigration` hook. A failure here throws
    `MigrationError.postMigrationHookFailed` but does not roll back, because the
    migration itself succeeded.
@@ -561,6 +565,31 @@ let container = try await SafeModelContainer.make(
 )
 ```
 
+**The fast path trusts `versionIdentifier`.** A launch skips the backup when
+the store records the destination schema's `versionIdentifier`. If you change
+`@Model` types without adding a new `VersionedSchema` with a new identifier,
+SwiftData may still change the store on open, without a Strata backup. Always
+add a schema version for model changes (SwiftData's staged migrations need
+this anyway).
+
+**`Rename` and `Transform` hold captured values in memory.** Source values
+must survive from `willMigrate` to `didMigrate`, so both keep everything they
+capture in memory until the stage ends: memory grows with the number of rows.
+Fetching is batched, but the captured values are not.
+
+**Backups are kept for 7 days**, and pruning runs only after a migration, so
+the last pre-migration backup stays until the next one. Neither the retention
+period nor the backup location is configurable yet.
+
+**`assertMigrationSnapshot` reads model metadata by reflection.**
+`Schema.PropertyMetadata` has no public fields, so the property names and key
+paths are read with `Mirror`. If a future SDK changes that, the helper throws
+a clear error instead of recording empty snapshots.
+
+**Test helpers report through XCTest.** `assertMigrationSnapshot` and
+`assertObservableState` call `XCTFail`; there is no Swift Testing (`#expect`)
+variant yet. `fixture`, `migrate` and the other helpers work in both.
+
 **`strata drift` requires a compiled schema.** The CLI can print the raw on-disk
 schema but comparing it against a declared `VersionedSchema` requires calling
 `StoreIntrospector.detectDrift(declared:at:)` from Swift — the CLI has no way
@@ -568,28 +597,70 @@ to load your `@Model` types at runtime.
 
 ## Roadmap
 
+### Open — PRs welcome
+
+These are the next things Strata needs. Each has a GitHub issue with the
+files involved and what "done" means. Comment on the issue before starting
+so we can agree on the approach (see [CONTRIBUTING.md](CONTRIBUTING.md)).
+Items marked **good first issue** are self-contained; see
+[all good first issues](https://github.com/GRimAce11/Strata/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22).
+
+**Safety and correctness**
+- [ ] [#1](https://github.com/GRimAce11/Strata/issues/1) **Detect model changes without a version bump.** Compare the store's
+      `NSStoreModelVersionHashes` (in `Z_METADATA`) with the destination
+      schema, and take the backed-up path when they differ, even if the
+      `versionIdentifier` matches. Closes the fast-path gap in Known
+      limitations.
+- [ ] [#2](https://github.com/GRimAce11/Strata/issues/2) **Accurate journal entries for `.backupOnly` / `.none`.** A failed
+      migration is recorded as `rollbackStarted` / `rollbackCompleted` even
+      when nothing was restored. Record a distinct "failed, not rolled back"
+      event instead. *(good first issue)*
+- [ ] [#3](https://github.com/GRimAce11/Strata/issues/3) **Configurable backups:** retention period (fixed at 7 days) and backup
+      location.
+
+**Operations**
+- [ ] [#4](https://github.com/GRimAce11/Strata/issues/4) **`DeleteWhere` with `#Predicate`.** Push the filter down to SQLite
+      instead of checking every row in Swift.
+- [ ] [#5](https://github.com/GRimAce11/Strata/issues/5) **Bounded-memory `Rename`.** Spill captured values to disk (or a temp
+      SQLite table) past a threshold, so very large stores don't hold them all
+      in memory.
+- [ ] [#6](https://github.com/GRimAce11/Strata/issues/6) **Progress reporting** for long migrations (rows processed per
+      operation), so apps can show a progress view.
+
+**Testing**
+- [ ] [#7](https://github.com/GRimAce11/Strata/issues/7) **Swift Testing variants** of `assertMigrationSnapshot` and
+      `assertObservableState` (`#expect`-based, no `XCTFail`).
+- [ ] [#8](https://github.com/GRimAce11/Strata/issues/8) **Snapshot values without reflection.** Read attribute values from the
+      store's SQLite tables as a fallback when `schemaMetadata` can't be read.
+- [ ] [#9](https://github.com/GRimAce11/Strata/issues/9) **More operation tests** — `Transform` and `DeleteAll` have no dedicated
+      tests yet. *(good first issue)*
+
+**Tooling and docs**
+- [ ] [#10](https://github.com/GRimAce11/Strata/issues/10) **`strata drift` against declared schemas** — load a compiled schema
+      module (or a JSON export of it) so the CLI can compare without Swift code.
+- [ ] [#11](https://github.com/GRimAce11/Strata/issues/11) **CI on current GitHub Actions** — `actions/checkout` and
+      `actions/cache` still run on the deprecated Node.js 20. *(good first issue)*
+- [ ] [#12](https://github.com/GRimAce11/Strata/issues/12) **A visual for the README** — a GIF of `strata inspect`, or a diagram of
+      backup → migrate → rollback. *(good first issue)*
+- [ ] [#13](https://github.com/GRimAce11/Strata/issues/13) **DocC articles** — a getting-started guide and a "recovering from a
+      failed migration" article in the documentation catalogs.
+
+### Shipped
+
 - [x] Declarative `MigrationPlan` / `Stage` DSL with result builders
-- [x] `Rename` — stash-and-restore across the migration boundary
-- [x] `Backfill` — populate new properties from existing data
-- [x] `Transform` — explicit snapshot-based entity rebuild
-- [x] `DeleteAll` / `DeleteWhere`
-- [x] `CustomOperation` — arbitrary `ModelContext` escape hatch
+- [x] `Rename` (explicit identity keys), `Backfill`, `Transform`,
+      `DeleteAll` / `DeleteWhere`, `CustomOperation`
 - [x] `Assert.{noNulls, unique, count, custom}` — post-condition checks
-- [x] `SafeModelContainer.make` — automatic backup, rollback, pre/post hooks
+- [x] `SafeModelContainer.make` — backup, rollback, pre/post hooks
+- [x] Crash recovery via a migration journal; actor-serialized migrations (0.4.0)
+- [x] CloudKit-synced stores with automatic rollback disabled (0.4.0)
+- [x] No backup on launches with nothing to migrate; bounded journal (0.5.0)
 - [x] `SafeModelContainer.dryRun` — simulate without touching the real store
-- [x] `MigrationTestCase` — fixture helpers, migrate helpers, chain testing
-- [x] `assertMigrationSnapshot` — auto-record + byte-stable JSON diff
-- [x] Benchmark + seed helpers in `StrataTesting`
-- [x] `SchemaDiff.diff(from:to:)` — declared-schema diff
-- [x] `MigrationReport.render` — human-readable diff and plan rendering
-- [x] `strata` CLI binary with inspect / diff / drift / store-diff subcommands
-- [x] Integration tests against real SwiftData stores on disk
-- [x] `StoreIntrospector` — SQLite backend for on-disk schema reading
-- [x] `strata inspect` / `strata drift` / `strata store-diff` fully functional
-- [x] `HookContext.sourceVersion` reads real schema version from store metadata
-- [x] CloudKit-synced store support — `cloudKitDatabase:` parameter, auto-downgrade to `.backupOnly`
-- [x] `CapturableObservable` protocol + `captureProperties(of:)` + `assertObservableState(of:matches:)` in `StrataTesting`
-- [x] Migration journal and crash recovery; actor-serialized migrations (0.4.0)
+- [x] `MigrationTestCase` — fixture, migrate, seed and benchmark helpers
+- [x] `assertMigrationSnapshot` — recorded, byte-stable JSON snapshots
+- [x] `CapturableObservable`, `captureProperties(of:)`, `assertObservableState`
+- [x] `SchemaDiff`, `MigrationReport`, `StoreIntrospector` drift detection
+- [x] `strata` CLI: `inspect`, `drift`, `store-diff`
 
 ## Examples
 

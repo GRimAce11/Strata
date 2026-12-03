@@ -34,30 +34,6 @@ package enum SQLiteStoreBackup {
         }
     }
 
-    /// Read the `Z_VERSION` integer from `Z_METADATA`.
-    ///
-    /// SwiftData increments this value when a migration changes the store's
-    /// schema. Comparing the value before and after `ModelContainer` init
-    /// tells us whether migration actually ran — without which we'd back up
-    /// the store on every launch, even when no migration is needed.
-    ///
-    /// Returns `nil` if the file doesn't exist, can't be opened, or has no
-    /// `Z_METADATA` table (e.g. a freshly-created, not-yet-opened store).
-    package static func readSchemaVersion(at url: URL) -> Int? {
-        var db: OpaquePointer?
-        guard sqlite3_open_v2(url.path, &db, SQLITE_OPEN_READONLY | SQLITE_OPEN_NOMUTEX, nil) == SQLITE_OK,
-              let db else { sqlite3_close(db); return nil }
-        defer { sqlite3_close(db) }
-        sqlite3_busy_timeout(db, busyTimeoutMilliseconds)
-
-        var stmt: OpaquePointer?
-        let sql = "SELECT Z_VERSION FROM Z_METADATA LIMIT 1"
-        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK, let stmt else { return nil }
-        defer { sqlite3_finalize(stmt) }
-        guard sqlite3_step(stmt) == SQLITE_ROW else { return nil }
-        return Int(sqlite3_column_int(stmt, 0))
-    }
-
     /// Read the `NSStoreModelVersionIdentifiers` array from the binary plist
     /// stored in `Z_METADATA.Z_PLIST`.
     ///
@@ -70,11 +46,8 @@ package enum SQLiteStoreBackup {
     /// Returns `nil` if the store can't be opened, has no `Z_METADATA`, or the
     /// plist is missing or malformed.
     package static func readModelVersionIdentifiers(at url: URL) -> [String]? {
-        var db: OpaquePointer?
-        guard sqlite3_open_v2(url.path, &db, SQLITE_OPEN_READONLY | SQLITE_OPEN_NOMUTEX, nil) == SQLITE_OK,
-              let db else { sqlite3_close(db); return nil }
+        guard let db = try? openExisting(url) else { return nil }
         defer { sqlite3_close(db) }
-        sqlite3_busy_timeout(db, busyTimeoutMilliseconds)
 
         var stmt: OpaquePointer?
         guard sqlite3_prepare_v2(db, "SELECT Z_PLIST FROM Z_METADATA LIMIT 1", -1, &stmt, nil) == SQLITE_OK,
@@ -100,18 +73,8 @@ package enum SQLiteStoreBackup {
     ///   - destination: Output path. Created if it does not exist; overwritten
     ///     if it does.
     package static func copy(from source: URL, to destination: URL) throws {
-        var srcDB: OpaquePointer?
-        let openRC = sqlite3_open_v2(
-            source.path, &srcDB,
-            SQLITE_OPEN_READONLY | SQLITE_OPEN_NOMUTEX,
-            nil
-        )
-        guard openRC == SQLITE_OK, let srcDB else {
-            sqlite3_close(srcDB)
-            throw BackupError.cannotOpenSource(source, openRC)
-        }
+        let srcDB = try openExisting(source)
         defer { sqlite3_close(srcDB) }
-        sqlite3_busy_timeout(srcDB, busyTimeoutMilliseconds)
 
         var dstDB: OpaquePointer?
         let createRC = sqlite3_open(destination.path, &dstDB)
@@ -131,8 +94,32 @@ package enum SQLiteStoreBackup {
         // -1 copies all pages in a single step; fine for migration-time use.
         let stepRC = sqlite3_backup_step(backup, -1)
         guard stepRC == SQLITE_DONE else {
-            let msg = String(cString: sqlite3_errmsg(dstDB))
-            throw BackupError.stepFailed(stepRC, msg)
+            // The failure can come from either side; report both.
+            let src = String(cString: sqlite3_errmsg(srcDB))
+            let dst = String(cString: sqlite3_errmsg(dstDB))
+            throw BackupError.stepFailed(stepRC, "source: \(src); destination: \(dst)")
         }
+    }
+
+    /// Open an existing store for reading, with the busy timeout set.
+    ///
+    /// Tries read-write first (without `SQLITE_OPEN_CREATE`, so a missing
+    /// file is still an error). A read-only connection cannot create the
+    /// WAL index (`-shm`), so on a WAL store whose `-shm` is missing every
+    /// read fails with `SQLITE_CANTOPEN`. Strata never writes through this
+    /// connection. Falls back to read-only for stores that aren't writable.
+    package static func openExisting(_ url: URL) throws -> OpaquePointer {
+        var lastRC: Int32 = SQLITE_CANTOPEN
+        for flags in [SQLITE_OPEN_READWRITE, SQLITE_OPEN_READONLY] {
+            var db: OpaquePointer?
+            let rc = sqlite3_open_v2(url.path, &db, flags | SQLITE_OPEN_NOMUTEX, nil)
+            if rc == SQLITE_OK, let db {
+                sqlite3_busy_timeout(db, busyTimeoutMilliseconds)
+                return db
+            }
+            sqlite3_close(db)
+            lastRC = rc
+        }
+        throw BackupError.cannotOpenSource(url, lastRC)
     }
 }

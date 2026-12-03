@@ -100,15 +100,63 @@ public enum SafeModelContainer {
             effectiveSafety = safety
         }
 
-        // 3. Snapshot the store's schema version (Z_VERSION integer) to detect
-        //    whether migration runs, AND read the human-readable version identifier
-        //    from Z_PLIST so HookContext.sourceVersion reflects the store's actual
-        //    current schema rather than always showing the plan's first stage.
-        let schemaVersionBefore = SQLiteStoreBackup.readSchemaVersion(at: storeURL)
-        let sourceVersion: String = {
-            let ids = SQLiteStoreBackup.readModelVersionIdentifiers(at: storeURL)
-            return ids?.first ?? plan.stages.first.map { String(describing: $0.fromSchema) } ?? "?"
-        }()
+        // Container setup, shared by the fast path and the migration path.
+        // SwiftData requires a SchemaMigrationPlan-conforming TYPE (not a
+        // value), so runtime stages are installed into the static bridge for
+        // the duration of ModelContainer.init. MigrationRuntime serializes
+        // this via actor isolation — only one migration holds the bridge slot
+        // at a time; others wait in the actor queue.
+        let appleStages = SchemaMigrationPlanFactory.stages(for: plan)
+        let primary = ModelConfiguration(schema: schema, url: storeURL, cloudKitDatabase: cloudKitDatabase ?? .none)
+
+        // Strip any caller-supplied configuration whose URL matches storeURL.
+        // Passing two configurations for the same store causes undefined
+        // behaviour in SwiftData. Log a warning so the caller knows.
+        let extraConfigurations = configurations.filter { $0.url != storeURL }
+        if extraConfigurations.count != configurations.count {
+            let dropped = configurations.count - extraConfigurations.count
+            StrataLog.safety.warning(
+                "[Strata] Dropped \(dropped, privacy: .public) configuration(s) whose URL matched storeURL — the primary store configuration is added automatically."
+            )
+        }
+
+        func openContainer() async throws -> ModelContainer {
+            try await MigrationRuntime.shared.perform(
+                schemas: plan.schemas,
+                stages: appleStages,
+                _MigrationWorkBox {
+                    try ModelContainer(
+                        for: schema,
+                        migrationPlan: _StrataAppleBridgePlan.self,
+                        configurations: [primary] + extraConfigurations
+                    )
+                }
+            )
+        }
+
+        // Fast path: the store already records the destination version, so
+        // there is nothing to migrate. Skip the backup (a full copy of the
+        // store), the journal writes and the hooks, which would otherwise
+        // run on every launch. Any doubt (no identifier, a different one, no
+        // store yet) takes the full path below.
+        if let destination = plan.stages.last?.toSchema,
+           storeIsCurrent(at: storeURL, destination: destination) {
+            StrataLog.safety.debug(
+                "[Strata] \(storeURL.lastPathComponent, privacy: .public) is already at the destination version; opening without backup"
+            )
+            do {
+                return try await openContainer()
+            } catch {
+                throw MigrationError.migrationFailed(underlying: error, backupAvailableAt: nil)
+            }
+        }
+
+        // 3. Read the store's model version identifiers: they tell us later
+        //    whether a migration ran, and give HookContext.sourceVersion the
+        //    store's actual schema rather than the plan's first stage.
+        let identifiersBefore = SQLiteStoreBackup.readModelVersionIdentifiers(at: storeURL)
+        let sourceVersion = identifiersBefore?.first
+            ?? plan.stages.first.map { String(describing: $0.fromSchema) } ?? "?"
         let destinationVersion = plan.stages.last.map { String(describing: $0.toSchema) } ?? "?"
 
         // 4. Optional backup. makeBackup() returns nil on first launch
@@ -167,41 +215,10 @@ public enum SafeModelContainer {
             }
         }
 
-        // 7. Build the SwiftData-native plan and container.
-        //    SwiftData requires a SchemaMigrationPlan-conforming TYPE (not a
-        //    value), so we install runtime stages into the static bridge for
-        //    the duration of ModelContainer.init. MigrationRuntime serializes
-        //    this via actor isolation — only one migration can hold the bridge
-        //    slot at a time; others wait in the actor queue.
-        let appleStages = SchemaMigrationPlanFactory.stages(for: plan)
-        let primary = ModelConfiguration(schema: schema, url: storeURL, cloudKitDatabase: cloudKitDatabase ?? .none)
-
-        // Strip any caller-supplied configuration whose URL matches storeURL.
-        // Passing two configurations for the same store causes undefined
-        // behaviour in SwiftData. Log a warning so the caller knows.
-        let extraConfigurations = configurations.filter { $0.url != storeURL }
-        if extraConfigurations.count != configurations.count {
-            let dropped = configurations.count - extraConfigurations.count
-            StrataLog.safety.warning(
-                "[Strata] Dropped \(dropped, privacy: .public) configuration(s) whose URL matched storeURL — the primary store configuration is added automatically."
-            )
-        }
-
+        // 7. Open the container; SwiftData runs the migration stages here.
         let container: ModelContainer
         do {
-            // Actor-serialized: concurrent migrations on different stores
-            // queue here rather than racing to overwrite each other's stages.
-            container = try await MigrationRuntime.shared.perform(
-                schemas: plan.schemas,
-                stages: appleStages,
-                _MigrationWorkBox {
-                    try ModelContainer(
-                        for: schema,
-                        migrationPlan: _StrataAppleBridgePlan.self,
-                        configurations: [primary] + extraConfigurations
-                    )
-                }
-            )
+            container = try await openContainer()
         } catch {
             // Migration itself failed — restore from backup if the safety
             // level allows, and close the plan in the journal.
@@ -209,11 +226,15 @@ public enum SafeModelContainer {
             throw MigrationError.migrationFailed(underlying: error, backupAvailableAt: backup)
         }
 
-        // 8. Determine whether migration actually ran by comparing the schema
-        //    version. If the store was already at the correct version, remove
-        //    the backup we made — no point accumulating one per launch.
-        let schemaVersionAfter = SQLiteStoreBackup.readSchemaVersion(at: storeURL)
-        let migrationRan = schemaVersionBefore == nil || schemaVersionBefore != schemaVersionAfter
+        // 8. Determine whether migration actually ran by comparing the model
+        //    version identifiers SwiftData records in the store. (Z_VERSION
+        //    is Core Data's store-format version and does not change on a
+        //    migration, so it can't be used here.) If we can't tell, assume
+        //    it ran and keep the backup.
+        let identifiersAfter = SQLiteStoreBackup.readModelVersionIdentifiers(at: storeURL)
+        let migrationRan = identifiersBefore == nil
+            || identifiersAfter == nil
+            || identifiersBefore != identifiersAfter
 
         if let backup {
             if migrationRan {
@@ -239,6 +260,10 @@ public enum SafeModelContainer {
             durationMs: durationMs,
             migrationRan: migrationRan
         ))
+        // Keep the journal bounded. Every plan in it is closed at this point
+        // (recovery ran at the start), so dropping old entries loses nothing
+        // that recovery needs.
+        journal.compact(keepingDays: 90)
 
         // 10. Post-migration hook. Runs AFTER the rollback window has closed.
         //     A failure here does NOT trigger store rollback — the migration
@@ -264,6 +289,28 @@ public enum SafeModelContainer {
         }
 
         return container
+    }
+
+    /// Whether the store at `url` records `destination`'s version identifier
+    /// in its metadata, i.e. it is already at the destination schema.
+    ///
+    /// Returns `false` whenever it cannot tell (no store, no metadata, no
+    /// identifier), so the caller falls back to the full, backed-up path.
+    /// This relies on each `VersionedSchema` having its own
+    /// `versionIdentifier`, which SwiftData's staged migrations need anyway.
+    package static func storeIsCurrent(
+        at url: URL,
+        destination: any VersionedSchema.Type
+    ) -> Bool {
+        guard FileManager.default.fileExists(atPath: url.path),
+              let stored = SQLiteStoreBackup.readModelVersionIdentifiers(at: url),
+              !stored.isEmpty else { return false }
+        let version = destination.versionIdentifier
+        let expected: Set<String> = [
+            "\(version.major).\(version.minor).\(version.patch)",
+            version.description,
+        ]
+        return stored.contains(where: expected.contains)
     }
 
     /// Run a plan in "dry-run" mode: take a backup, copy the store into a
