@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0] — 2026-12-03
+
 ### Fixed
 
 - **Crash recovery restored the backup again on every launch.** A
@@ -37,10 +39,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Error messages and operation descriptions showed `<unknown>`** instead of
   the property name (for example `Assert.unique failed … for Post.<unknown>`).
   Names now come from the key path's description on Swift 6 runtimes.
-- **`strata --version` reported 0.1.0**; it now reports 0.3.0.
+- **`strata --version` reported 0.1.0**; it now reports the release version.
+
+### Deprecated
+
+- `Rename(_:to:)` without `sourceKey:destinationKey:`. It matches rows by
+  SwiftData's internal identifiers and loses data when the `@Model` class
+  name changes between versions. Use
+  `Rename(_:to:sourceKey:destinationKey:)` with a stable id.
 
 ### Added
 
+- **Crash recovery** — `SafeModelContainer.make` writes a migration journal
+  (`<store>.strata-journal`, JSON Lines) next to the store. If a migration is
+  cut short by a crash, jetsam or power loss, the next launch detects the
+  unfinished migration and restores the backup taken for it before doing
+  anything else.
+- **Actor-serialized migrations** — concurrent `SafeModelContainer.make` calls
+  for different stores now queue through an actor instead of racing on the
+  shared SwiftData bridge.
 - **CloudKit-synced store support** — `SafeModelContainer.make` now accepts a
   `cloudKitDatabase: ModelConfiguration.CloudKitDatabase?` parameter. Pass
   `.private("iCloud.com.example.MyApp")` or `.automatic` for CloudKit stores.
@@ -292,7 +309,8 @@ introspection has a stable protocol seam but is not yet implemented).
 - CloudKit-synced stores are not yet supported.
 - `StoreIntrospector`'s SQLite backend is not yet implemented.
 
-[Unreleased]: https://github.com/GRimAce11/Strata/compare/0.3.0...HEAD
+[Unreleased]: https://github.com/GRimAce11/Strata/compare/0.4.0...HEAD
+[0.4.0]: https://github.com/GRimAce11/Strata/compare/0.3.0...0.4.0
 [0.3.0]: https://github.com/GRimAce11/Strata/compare/0.2.0...0.3.0
 [0.2.0]: https://github.com/GRimAce11/Strata/compare/0.1.0...0.2.0
 [0.1.0]: https://github.com/GRimAce11/Strata/releases/tag/0.1.0

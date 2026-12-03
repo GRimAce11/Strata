@@ -25,7 +25,8 @@ let plan = MigrationPlan(schemas: [SchemaV1.self, SchemaV2.self, SchemaV3.self])
     Stage(from: SchemaV1.self, to: SchemaV2.self)   // lightweight — SwiftData handles it
 
     Stage(from: SchemaV2.self, to: SchemaV3.self) {
-        Rename(\PostV2.body, to: \PostV3.content)
+        Rename(\PostV2.body, to: \PostV3.content,
+               sourceKey: \PostV2.id, destinationKey: \PostV3.id)
         Backfill(\PostV3.slug) { post in slugify(post.title) + "-" + post.id.prefix(6) }
         Assert.unique(\PostV3.slug)
     }
@@ -69,7 +70,7 @@ Add Strata to your `Package.swift`:
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/GRimAce11/Strata", from: "0.3.0"),
+    .package(url: "https://github.com/GRimAce11/Strata", from: "0.4.0"),
 ],
 targets: [
     .target(name: "MyApp",      dependencies: ["StrataCore"]),
@@ -128,7 +129,8 @@ enum PostsMigrationPlan {
 
         // Custom — preserve body value across the rename, attach authors.
         Stage(from: SchemaV2.self, to: SchemaV3.self) {
-            Rename(\PostV2.body, to: \PostV3.content)
+            Rename(\PostV2.body, to: \PostV3.content,
+                   sourceKey: \PostV2.id, destinationKey: \PostV3.id)
 
             CustomOperation("Attach default Author to every post") { context in
                 for post in try context.fetch(FetchDescriptor<PostV3>()) where post.author == nil {
@@ -173,7 +175,7 @@ starts again from a known-good state.
 | Operation | Phase | Purpose |
 |---|---|---|
 | `Stage(from:to:)` | — | Lightweight migration; no body |
-| `Rename(\From.x, to: \To.y)` | Capture + Body | Preserve a value across a property-name change |
+| `Rename(\From.x, to: \To.y, sourceKey:, destinationKey:)` | Capture + Body | Preserve a value across a property-name change |
 | `Backfill(\.x) { ... }` | Body | Populate a new property from existing data |
 | `Transform(from:to:capture:build:)` | Capture + Body | Rebuild entities of one type into another |
 | `DeleteAll(M.self)` | Body | Remove every row of a model |
@@ -194,15 +196,20 @@ written state.
 SwiftData's default behavior for renamed properties is to silently drop the
 source column and add a new empty one. `Rename` works around this:
 
-1. **willMigrate** — fetches all source entities, stashes each value keyed by a
-   stable string derived from the row's URI (`entityName/primaryKey`).
-2. **didMigrate** — fetches all destination entities, looks each up in the stash,
-   and writes the preserved value onto the new property.
+1. **willMigrate** — fetches all source entities and stashes each value, keyed
+   by a stable id you choose (`sourceKey`).
+2. **didMigrate** — fetches all destination entities, looks each up by
+   `destinationKey`, and writes the preserved value onto the new property.
 
 ```swift
-Rename(\PostV2.body, to: \PostV3.content)
+Rename(\PostV2.body, to: \PostV3.content,
+       sourceKey: \PostV2.id, destinationKey: \PostV3.id)
 // "Renamed payload" in PostV2.body is now in PostV3.content — not lost.
 ```
+
+The older `Rename(_:to:)` form, which matches rows by SwiftData's internal
+identifiers, is deprecated: it loses data when the `@Model` class name changes
+between versions.
 
 ### `Backfill` — fill new properties
 
