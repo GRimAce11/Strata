@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.1] — 2026-12-03
+
 ### Fixed
 
 - **`assertMigrationSnapshot` recorded rows without field values.** It read
@@ -318,7 +320,8 @@ introspection has a stable protocol seam but is not yet implemented).
 - CloudKit-synced stores are not yet supported.
 - `StoreIntrospector`'s SQLite backend is not yet implemented.
 
-[Unreleased]: https://github.com/GRimAce11/Strata/compare/0.4.0...HEAD
+[Unreleased]: https://github.com/GRimAce11/Strata/compare/0.4.1...HEAD
+[0.4.1]: https://github.com/GRimAce11/Strata/compare/0.4.0...0.4.1
 [0.4.0]: https://github.com/GRimAce11/Strata/compare/0.3.0...0.4.0
 [0.3.0]: https://github.com/GRimAce11/Strata/compare/0.2.0...0.3.0
 [0.2.0]: https://github.com/GRimAce11/Strata/compare/0.1.0...0.2.0

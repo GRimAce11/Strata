@@ -16,7 +16,7 @@ struct Strata: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "strata",
         abstract: "Inspect SwiftData stores and migration plans.",
-        version: "0.4.0",
+        version: "0.4.1",
         subcommands: [Inspect.self, Diff.self, Drift.self, StoreDiff.self],
         defaultSubcommand: Inspect.self
     )
