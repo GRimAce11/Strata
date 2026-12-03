@@ -235,7 +235,6 @@ struct StoreDiff: AsyncParsableCommand {
                     colChanges.forEach { print($0) }
                     hasChanges = true
                 }
-            default: break
             }
         }
 

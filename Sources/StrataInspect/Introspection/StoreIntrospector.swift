@@ -41,6 +41,9 @@ public enum StoreIntrospector {
             )
         }
         defer { sqlite3_close(db) }
+        // Wait for a lock held by another connection (e.g. SwiftData still
+        // closing the store) instead of failing at once with SQLITE_BUSY.
+        sqlite3_busy_timeout(db, SQLiteStoreBackup.busyTimeoutMilliseconds)
 
         let tables  = try readTables(db: db)
         let indexes = try readIndexes(db: db)

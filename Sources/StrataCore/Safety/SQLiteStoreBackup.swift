@@ -9,6 +9,11 @@ import Foundation
 /// be an open live store; the backup sees only fully committed transactions.
 package enum SQLiteStoreBackup {
 
+    /// How long a connection waits for a lock held by another connection
+    /// (for example SwiftData still closing or checkpointing the store)
+    /// before failing with `SQLITE_BUSY`.
+    package static let busyTimeoutMilliseconds: Int32 = 2_000
+
     package enum BackupError: Error, CustomStringConvertible {
         case cannotOpenSource(URL, Int32)
         case cannotOpenDestination(URL, Int32)
@@ -43,6 +48,7 @@ package enum SQLiteStoreBackup {
         guard sqlite3_open_v2(url.path, &db, SQLITE_OPEN_READONLY | SQLITE_OPEN_NOMUTEX, nil) == SQLITE_OK,
               let db else { sqlite3_close(db); return nil }
         defer { sqlite3_close(db) }
+        sqlite3_busy_timeout(db, busyTimeoutMilliseconds)
 
         var stmt: OpaquePointer?
         let sql = "SELECT Z_VERSION FROM Z_METADATA LIMIT 1"
@@ -68,6 +74,7 @@ package enum SQLiteStoreBackup {
         guard sqlite3_open_v2(url.path, &db, SQLITE_OPEN_READONLY | SQLITE_OPEN_NOMUTEX, nil) == SQLITE_OK,
               let db else { sqlite3_close(db); return nil }
         defer { sqlite3_close(db) }
+        sqlite3_busy_timeout(db, busyTimeoutMilliseconds)
 
         var stmt: OpaquePointer?
         guard sqlite3_prepare_v2(db, "SELECT Z_PLIST FROM Z_METADATA LIMIT 1", -1, &stmt, nil) == SQLITE_OK,
@@ -104,6 +111,7 @@ package enum SQLiteStoreBackup {
             throw BackupError.cannotOpenSource(source, openRC)
         }
         defer { sqlite3_close(srcDB) }
+        sqlite3_busy_timeout(srcDB, busyTimeoutMilliseconds)
 
         var dstDB: OpaquePointer?
         let createRC = sqlite3_open(destination.path, &dstDB)
@@ -112,6 +120,7 @@ package enum SQLiteStoreBackup {
             throw BackupError.cannotOpenDestination(destination, createRC)
         }
         defer { sqlite3_close(dstDB) }
+        sqlite3_busy_timeout(dstDB, busyTimeoutMilliseconds)
 
         guard let backup = sqlite3_backup_init(dstDB, "main", srcDB, "main") else {
             let msg = String(cString: sqlite3_errmsg(dstDB))

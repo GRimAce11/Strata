@@ -1,5 +1,5 @@
-public import Foundation
-public import SwiftData
+import Foundation
+import SwiftData
 public import StrataCore
 
 /// The Posts demo's full migration plan, V1 → V4.

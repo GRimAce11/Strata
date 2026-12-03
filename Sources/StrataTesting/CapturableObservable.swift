@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 internal import XCTest
 
 /// A type that can produce a value-type snapshot of its current observable

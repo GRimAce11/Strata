@@ -24,6 +24,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   paths and the store file itself were computed with an added `.store`.
 - **Two backups in the same second collided**; backup directory names now
   carry a short unique suffix.
+- **Intermittent `SQLITE_BUSY` ("database is locked")** when reading,
+  backing up or inspecting a store that SwiftData was still closing. All
+  Strata SQLite connections now wait up to 2 seconds for the lock.
 
 ### Added
 

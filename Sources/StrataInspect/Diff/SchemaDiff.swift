@@ -1,6 +1,6 @@
-public import StrataCore
+import StrataCore
 public import SwiftData
-public import Foundation
+import Foundation
 
 /// Structural diff between two declared SwiftData schemas.
 ///
