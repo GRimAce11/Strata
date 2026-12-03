@@ -396,7 +396,7 @@ XCTAssertEqual(after.postCount, before.postCount)
 For quick one-off checks without a `Snapshot` type, use the Mirror-based helper:
 
 ```swift
-// Captures all non-underscore, non-relationship properties as [String: String]
+// Captures stored, non-relationship properties (including @Observable ones) as [String: String]
 assertObservableState(of: viewModel, matches: [
     "postCount": "3",
     "isLoading": "false",

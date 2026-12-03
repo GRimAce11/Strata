@@ -42,12 +42,16 @@ public protocol CapturableObservable {
 
 // MARK: - Mirror-based helpers
 
-/// Capture all non-relationship, non-backing-store properties of any object
-/// as a `[String: String]` dictionary, keyed by property name.
+/// Capture the stored, non-relationship properties of any object as a
+/// `[String: String]` dictionary, keyed by property name.
 ///
-/// Uses Swift's `Mirror` API. Properties with a leading underscore
-/// (`_title`, `_$observationRegistrar`, etc.) and class-type values
-/// (SwiftData relationships or other reference types) are excluded.
+/// Uses Swift's `Mirror` API, which sees stored properties only. The
+/// `@Observable` macro turns each `var title` into a computed property
+/// backed by stored `_title`, so a single leading underscore is removed
+/// from the key (`_title` is reported as `title`). Macro bookkeeping such as
+/// `_$observationRegistrar`, and class-type values (SwiftData relationships
+/// or other reference types), are excluded. Computed properties you declare
+/// yourself are not stored, so they are not captured.
 ///
 /// This is a lightweight alternative to declaring a full
 /// ``CapturableObservable`` conformance — useful for quick assertions or
@@ -60,11 +64,17 @@ public protocol CapturableObservable {
 /// ```
 public func captureProperties(of object: some AnyObject) -> [String: String] {
     var result: [String: String] = [:]
+    var fromBackingStorage: Set<String> = []
     for child in Mirror(reflecting: object).children {
-        guard let label = child.label, !label.hasPrefix("_") else { continue }
-        let m = Mirror(reflecting: child.value)
-        if m.displayStyle == .class { continue }
+        guard let rawLabel = child.label, !rawLabel.hasPrefix("_$") else { continue }
+        let isBacking = rawLabel.hasPrefix("_")
+        let label = isBacking ? String(rawLabel.dropFirst()) : rawLabel
+        guard !label.isEmpty else { continue }
+        if Mirror(reflecting: child.value).displayStyle == .class { continue }
+        // A plain stored property wins over an underscored one of the same name.
+        if isBacking, result[label] != nil, !fromBackingStorage.contains(label) { continue }
         result[label] = String(describing: child.value)
+        if isBacking { fromBackingStorage.insert(label) } else { fromBackingStorage.remove(label) }
     }
     return result
 }

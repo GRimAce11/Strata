@@ -104,7 +104,6 @@ public struct MigrationPlan: Sendable {
             }
             // Find where the chain starts in the declared list
             if let startIdx = declaredNames.firstIndex(of: chainNames[0]) {
-                let slice = declaredNames[startIdx...]
                 for (offset, chainName) in chainNames.enumerated() {
                     let declaredIdx = startIdx + offset
                     if declaredIdx >= declaredNames.count {
@@ -124,7 +123,6 @@ public struct MigrationPlan: Sendable {
                         break
                     }
                 }
-                _ = slice  // suppress unused-variable warning
             }
         }
 

@@ -52,9 +52,9 @@ public struct DeleteAll<Model: PersistentModel>: MigrationOperation {
 /// > large stores where only a subset of rows match, prefer a
 /// > ``CustomOperation`` with a `Predicate<Model>` pushed to SQLite.
 ///
-/// > Note: This operation uses offset-based pagination and accumulates
-/// > deletions in memory before the orchestrator flushes them. Peak
-/// > memory is proportional to the number of matching rows.
+/// > Note: Matching rows are collected during the scan and deleted after
+/// > it, and the orchestrator saves the deletions. Peak memory is
+/// > proportional to the number of matching rows.
 public struct DeleteWhere<Model: PersistentModel>: MigrationOperation {
     public let description: String
     public let predicate: @Sendable (Model) -> Bool
@@ -73,11 +73,12 @@ public struct DeleteWhere<Model: PersistentModel>: MigrationOperation {
     }
 
     public func didMigrate(_ context: ModelContext, stash: MigrationStash) throws {
-        // Offset-based pagination: we accumulate deletions across batches without
-        // saving between them, so offset remains valid (deleted rows are still
-        // present in the database until the orchestrator's final save).
+        // Scan everything first, then delete. Deleting during the scan would
+        // shift the offset pages: fetches include unsaved changes by default,
+        // so deleted rows drop out of later pages and the rows that move up
+        // into their place would never be checked.
         // Peak memory is O(matching rows) — documented above.
-        var removed = 0
+        var matches: [Model] = []
         var total = 0
         var offset = 0
         while true {
@@ -87,13 +88,12 @@ public struct DeleteWhere<Model: PersistentModel>: MigrationOperation {
             let batch = try context.fetch(descriptor)
             guard !batch.isEmpty else { break }
             total += batch.count
-            for object in batch where predicate(object) {
-                context.delete(object)
-                removed += 1
-            }
+            matches.append(contentsOf: batch.lazy.filter(predicate))
             offset += batch.count
             if batch.count < batchSize { break }
         }
+        for object in matches { context.delete(object) }
+        let removed = matches.count
         StrataLog.operation.debug(
             "DeleteWhere removed \(removed, privacy: .public)/\(total, privacy: .public) row(s) of \(String(describing: Model.self), privacy: .public)"
         )

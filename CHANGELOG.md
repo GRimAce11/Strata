@@ -27,6 +27,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Intermittent `SQLITE_BUSY` ("database is locked")** when reading,
   backing up or inspecting a store that SwiftData was still closing. All
   Strata SQLite connections now wait up to 2 seconds for the lock.
+- **`DeleteWhere` skipped matching rows** when matches spanned more than
+  one batch: deleting during an offset scan moved later rows into pages that
+  had already been read. Matches are now collected first, then deleted.
+- **`captureProperties(of:)` / `assertObservableState` captured nothing for
+  `@Observable` objects**, because the macro stores each property as
+  `_name`. Backing storage is now reported under the property's own name;
+  `_$`-prefixed macro bookkeeping is still excluded.
+- **Error messages and operation descriptions showed `<unknown>`** instead of
+  the property name (for example `Assert.unique failed … for Post.<unknown>`).
+  Names now come from the key path's description on Swift 6 runtimes.
+- **`strata --version` reported 0.1.0**; it now reports 0.3.0.
 
 ### Added
 
