@@ -675,6 +675,12 @@ swift test --filter MigrationChainTests
 
 Issues, PRs, and discussions are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
+## Support
+
+If this project saves you time, you can support its upkeep.
+
+[![Buy Me a Coffee](https://img.shields.io/badge/Buy%20Me%20a%20Coffee-support-FFDD00?style=flat-square&logo=buymeacoffee&logoColor=black)](https://buymeacoffee.com/chethannayak)
+
 ## License
 
 [MIT](LICENSE) © Chethan Nayak
