@@ -1,0 +1,76 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 560" width="900" height="560" role="img" aria-labelledby="t d" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif">
+  <title id="t">What SafeModelContainer.make does on every launch</title>
+  <desc id="d">Flow chart. Step 1 recovers an interrupted earlier migration. Step 2 validates the plan. If the store is already at the destination version, make opens it directly with no backup. Otherwise it takes a backup, runs the preMigration hook and migrates. On success it keeps the backup, runs the postMigration hook and returns the container. On failure it throws migrationFailed and the next launch restores the backup. A migration killed twice in a row throws migrationRepeatedlyInterrupted and is not tried a third time.</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0 L10 5 L0 10 z" fill="#57606a"/>
+    </marker>
+  </defs>
+  <rect x="1" y="1" width="898" height="558" rx="12" fill="#f6f8fa" stroke="#d0d7de"/>
+  <text x="30" y="38" font-size="18" font-weight="700" fill="#1f2328">SafeModelContainer.make: what happens on every launch</text>
+
+  <g fill="#ffffff" stroke="#8c959f" stroke-width="1.5">
+    <rect x="30" y="70" width="170" height="52" rx="8"/>
+    <rect x="240" y="70" width="170" height="52" rx="8"/>
+    <rect x="490" y="190" width="200" height="56" rx="8"/>
+    <rect x="490" y="276" width="200" height="56" rx="8"/>
+    <rect x="490" y="362" width="200" height="56" rx="8"/>
+  </g>
+  <polygon points="490,95 590,50 690,95 590,140" fill="#ffffff" stroke="#8c959f" stroke-width="1.5"/>
+  <rect x="730" y="70" width="140" height="52" rx="8" fill="#ddf4ff" stroke="#0969da" stroke-width="1.5"/>
+  <rect x="30" y="190" width="330" height="70" rx="8" fill="#fff8c5" stroke="#9a6700" stroke-width="1.5" stroke-dasharray="6 4"/>
+  <rect x="230" y="460" width="300" height="74" rx="8" fill="#dafbe1" stroke="#1a7f37" stroke-width="1.5"/>
+  <rect x="570" y="460" width="300" height="74" rx="8" fill="#ffebe9" stroke="#cf222e" stroke-width="1.5"/>
+
+  <g fill="none" stroke="#57606a" stroke-width="1.5" marker-end="url(#arrow)">
+    <path d="M200 96 H238"/>
+    <path d="M410 96 H488"/>
+    <path d="M690 95 H728"/>
+    <path d="M590 140 V188"/>
+    <path d="M590 246 V274"/>
+    <path d="M590 332 V360"/>
+    <path d="M115 122 V188" stroke-dasharray="6 4"/>
+    <path d="M540 418 V440 H380 V458"/>
+    <path d="M640 418 V440 H720 V458"/>
+  </g>
+
+  <g font-size="12" fill="#57606a">
+    <text x="700" y="86">yes</text>
+    <text x="598" y="166">no</text>
+    <text x="440" y="434" text-anchor="end">succeeds</text>
+    <text x="730" y="434">fails</text>
+  </g>
+
+  <g fill="#1f2328" font-size="14" font-weight="700">
+    <text x="44" y="92">1  Recover</text>
+    <text x="254" y="92">2  Validate plan</text>
+    <text x="504" y="212">3  Back up</text>
+    <text x="504" y="298">4  preMigration hook</text>
+    <text x="504" y="384">5  Migrate</text>
+    <text x="744" y="92">Fast path</text>
+    <text x="244" y="482">Success</text>
+    <text x="584" y="482">Failure</text>
+  </g>
+  <g fill="#57606a" font-size="12">
+    <text x="44" y="110">restore an interrupted run</text>
+    <text x="254" y="110">stages adjacent, no gaps</text>
+    <text x="504" y="230">SQLite online backup</text>
+    <text x="504" y="316">only when migrating</text>
+    <text x="504" y="402">SwiftData runs the stages</text>
+    <text x="744" y="108">open the container,</text>
+    <text x="744" y="121">no backup, no hooks</text>
+    <text x="244" y="502">keep the backup (pruned per BackupPolicy)</text>
+    <text x="244" y="520">run postMigration; return the container</text>
+    <text x="584" y="502">throw MigrationError.migrationFailed</text>
+    <text x="584" y="520">next launch restores the backup (step 1)</text>
+  </g>
+  <g fill="#1f2328" font-size="13" text-anchor="middle">
+    <text x="590" y="92" font-size="12">store already at</text>
+    <text x="590" y="108" font-size="12">destination version?</text>
+  </g>
+  <g fill="#1f2328" font-size="12">
+    <text x="44" y="212" font-weight="700">Killed twice in a row?</text>
+    <text x="44" y="230" fill="#57606a">throws migrationRepeatedlyInterrupted,</text>
+    <text x="44" y="246" fill="#57606a">no third attempt, store restored</text>
+  </g>
+</svg>

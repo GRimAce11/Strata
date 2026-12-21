@@ -168,10 +168,11 @@ let container = try await SafeModelContainer.make(
 )
 ```
 
-On failure Strata restores the store from the backup and throws
-`MigrationError.migrationFailed(underlying:backupAvailableAt:)` — the app
-starts again from a known-good state. If the app is killed mid-migration, the
-next launch restores the backup automatically (see [Crash recovery](#crash-recovery)).
+On failure Strata throws
+`MigrationError.migrationFailed(underlying:backupAvailableAt:)` and restores
+the backup at the start of the next `make`, so the app starts again from a
+known-good state. If the app is killed mid-migration, the next launch restores
+the backup automatically (see [Crash recovery](#crash-recovery)).
 
 ## Operations
 
@@ -281,6 +282,8 @@ MigrationPlan(
 ```
 
 ## Safety layer
+
+![Flow chart of SafeModelContainer.make. Step 1 recovers an interrupted earlier migration; step 2 validates the plan. If the store is already at the destination version, make opens it directly with no backup. Otherwise it takes a backup, runs the preMigration hook and migrates. On success it keeps the backup, runs the postMigration hook and returns the container; on failure it throws migrationFailed and the next launch restores the backup. A migration killed twice in a row throws migrationRepeatedlyInterrupted.](docs/safety-lifecycle.svg)
 
 What `SafeModelContainer.make` does, with the default
 `safety: .backupAndRollback`:
@@ -692,9 +695,9 @@ Items marked **good first issue** are self-contained; see
       module (or a JSON export of it) so the CLI can compare without Swift code.
 - [x] [#11](https://github.com/GRimAce11/Strata/issues/11) **CI on current GitHub Actions** — `actions/checkout` and
       `actions/cache` still run on the deprecated Node.js 20. *(good first issue)*
-- [ ] [#12](https://github.com/GRimAce11/Strata/issues/12) **A visual for the README** — a GIF of `strata inspect`, or a diagram of
+- [x] [#12](https://github.com/GRimAce11/Strata/issues/12) **A visual for the README** — a GIF of `strata inspect`, or a diagram of
       backup → migrate → rollback. *(good first issue)*
-- [ ] [#13](https://github.com/GRimAce11/Strata/issues/13) **DocC articles** — a getting-started guide and a "recovering from a
+- [x] [#13](https://github.com/GRimAce11/Strata/issues/13) **DocC articles** — a getting-started guide and a "recovering from a
       failed migration" article in the documentation catalogs.
 
 ### Shipped

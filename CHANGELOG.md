@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **DocC articles** for StrataCore, "Getting Started" and "Recovering from a
+  Failed Migration", shown on the Swift Package Index.
+- **A flow chart of the safety lifecycle** in the README (`docs/safety-lifecycle.svg`).
+
+### Fixed
+
+- The README said a failed migration restores the store immediately; the
+  restore happens at the start of the next `make` (changed in 0.6.0).
+
 ## [0.7.0] — 2026-12-21
 
 ### Added
