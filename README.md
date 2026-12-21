@@ -646,14 +646,17 @@ must survive from `willMigrate` to `didMigrate`, so both keep everything they
 capture in memory until the stage ends: memory grows with the number of rows.
 Fetching is batched, but the captured values are not.
 
-**Backups are kept for 7 days**, and pruning runs only after a migration, so
-the last pre-migration backup stays until the next one. Neither the retention
-period nor the backup location is configurable yet.
+**Pruning runs only after a migration.** Backups are kept for 7 days by
+default (see [Backup policy](#backup-policy) to change that), and the last
+pre-migration backup stays until the next successful migration prunes it.
 
 **`assertMigrationSnapshot` reads model metadata by reflection.**
 `Schema.PropertyMetadata` has no public fields, so the property names and key
-paths are read with `Mirror`. If a future SDK changes that, the helper throws
-a clear error instead of recording empty snapshots.
+paths are read with `Mirror`. If a future SDK changes that, the helper reads
+the values from the store's SQLite tables instead, and records the same
+snapshot. The fallback supports `String`, integers, `Bool`, `Double`, `Float`,
+`Date`, `UUID`, `URL` and `Data` attributes; for a model with any other
+attribute type it throws a clear error instead of recording a guess.
 
 **Test helpers report through XCTest.** `assertMigrationSnapshot` and
 `assertObservableState` call `XCTFail`; there is no Swift Testing (`#expect`)
@@ -684,8 +687,6 @@ Items marked **good first issue** are self-contained; see
 **Testing**
 - [ ] [#7](https://github.com/GRimAce11/Strata/issues/7) **Swift Testing variants** of `assertMigrationSnapshot` and
       `assertObservableState` (`#expect`-based, no `XCTFail`).
-- [ ] [#8](https://github.com/GRimAce11/Strata/issues/8) **Snapshot values without reflection.** Read attribute values from the
-      store's SQLite tables as a fallback when `schemaMetadata` can't be read.
 - [x] [#9](https://github.com/GRimAce11/Strata/issues/9) **More operation tests** — `Transform` and `DeleteAll` have no dedicated
       tests yet. *(good first issue)*
 
@@ -714,6 +715,7 @@ Items marked **good first issue** are self-contained; see
 - [x] Model changes without a version bump take the backed-up path (#1)
 - [x] Configurable backup retention and location via `BackupPolicy` (#3)
 - [x] `DeleteWhere` with `#Predicate`, filtered in SQLite (#4)
+- [x] Snapshot assertions fall back to the store's SQLite tables if SwiftData's metadata can't be read (#8)
 - [x] `SafeModelContainer.dryRun` — simulate without touching the real store
 - [x] `MigrationTestCase` — fixture, migrate, seed and benchmark helpers
 - [x] `assertMigrationSnapshot` — recorded, byte-stable JSON snapshots

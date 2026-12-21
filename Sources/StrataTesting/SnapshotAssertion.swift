@@ -86,16 +86,23 @@ public func assertMigrationSnapshot<S: VersionedSchema>(
 /// - Date, UUID, and URL values use stable formatters.
 /// - Relationship properties are omitted.
 /// Internal (not private) so tests can check the serialized output.
+///
+/// `forceStoreFallback` skips the reflection path and reads the values from
+/// the store's SQLite tables, so tests can check that both agree.
 func snapshotJSON<S: VersionedSchema>(
     from context: ModelContext,
-    schema: S.Type
+    schema: S.Type,
+    forceStoreFallback: Bool = false
 ) throws -> Data {
     let modelTypes = S.models.sorted { String(describing: $0) < String(describing: $1) }
+    let builtSchema = Schema(versionedSchema: schema)
 
     var document: [String: [SnapshotRow]] = [:]
     for type in modelTypes {
         let name = String(describing: type)
-        document[name] = try fetchAndSerialize(type: type, in: context).sorted()
+        document[name] = try fetchAndSerialize(
+            type: type, in: context, schema: builtSchema, forceStoreFallback: forceStoreFallback
+        ).sorted()
     }
 
     let encoder = JSONEncoder()
@@ -109,9 +116,26 @@ func snapshotJSON<S: VersionedSchema>(
 /// against that concrete type.
 private func fetchAndSerialize<T: PersistentModel>(
     type: T.Type,
-    in context: ModelContext
+    in context: ModelContext,
+    schema: Schema,
+    forceStoreFallback: Bool
 ) throws -> [SnapshotRow] {
-    let properties = try snapshotProperties(of: type)
+    if forceStoreFallback {
+        return try storeSnapshotRows(of: type, in: context, schema: schema)
+    }
+    let properties: [SnapshotProperty]
+    do {
+        properties = try snapshotProperties(of: type)
+    } catch let unreadable as SnapshotUnreadableModel {
+        // A future SDK may change SwiftData's private metadata. Read the
+        // values from the store's tables instead; if that fails too, report
+        // the original problem.
+        do {
+            return try storeSnapshotRows(of: type, in: context, schema: schema)
+        } catch {
+            throw SnapshotUnreadableModel(model: unreadable.model, fallbackFailure: "\(error)")
+        }
+    }
     let objects = try context.fetch(FetchDescriptor<T>())
     let dateFormatter: ISO8601DateFormatter = {
         let f = ISO8601DateFormatter()
@@ -146,10 +170,176 @@ private struct SnapshotProperty {
 
 private struct SnapshotUnreadableModel: Error, CustomStringConvertible {
     let model: String
+    var fallbackFailure: String?
+
     var description: String {
-        "assertMigrationSnapshot could not read the properties of \(model) from its " +
-        "schemaMetadata. Please report this with your Xcode version."
+        var text = "assertMigrationSnapshot could not read the properties of \(model) from its " +
+            "schemaMetadata"
+        if let fallbackFailure {
+            text += ", and reading the store's SQLite tables instead failed too: \(fallbackFailure)"
+        }
+        return text + ". Please report this with your Xcode version."
     }
+}
+
+/// A persisted attribute the store fallback can't turn into text.
+private struct SnapshotUnsupportedAttribute: Error, CustomStringConvertible {
+    let model: String
+    let property: String
+    let type: Any.Type
+    var description: String {
+        "attribute \(model).\(property) has type \(type), which the SQLite fallback can't read"
+    }
+}
+
+// MARK: - SQLite fallback
+
+/// Values read from the store's tables rather than through key paths.
+///
+/// Produces the same rows as the reflection path: ids are
+/// `<Entity>/<Z_PK>`, relationships are omitted, and every value is
+/// formatted the same way. Supports `String`, the integer types, `Bool`,
+/// `Double`, `Float`, `Date`, `UUID`, `URL` and `Data` (each optionally).
+/// Models with an attribute of another type throw, rather than record a
+/// guess.
+private func storeSnapshotRows<T: PersistentModel>(
+    of type: T.Type,
+    in context: ModelContext,
+    schema: Schema
+) throws -> [SnapshotRow] {
+    let modelName = String(describing: type)
+    guard let url = context.container.configurations.first?.url,
+          FileManager.default.fileExists(atPath: url.path) else {
+        throw SnapshotUnreadableModel(model: modelName, fallbackFailure: "the store has no file on disk")
+    }
+    guard let entity = schema.entities.first(where: { $0.name == modelName }) else {
+        throw SnapshotUnreadableModel(model: modelName, fallbackFailure: "the schema has no entity with that name")
+    }
+
+    let attributes = entity.attributes.sorted { $0.name < $1.name }
+    for attribute in attributes where !isSupportedAttributeType(unwrappingOptionals(attribute.valueType)) {
+        throw SnapshotUnsupportedAttribute(model: modelName, property: attribute.name, type: attribute.valueType)
+    }
+
+    let rows = try SQLiteStoreReader.rows(
+        at: url,
+        table: SQLiteStoreReader.tableName(forEntity: entity.name),
+        columns: attributes.map { SQLiteStoreReader.columnName(forProperty: $0.name) }
+    )
+
+    let dateFormatter = ISO8601DateFormatter()
+    dateFormatter.timeZone = TimeZone(identifier: "UTC")
+    return try rows.map { row in
+        var fields: [String: String] = [:]
+        for (attribute, value) in zip(attributes, row.values) {
+            fields[attribute.name] = try storeText(
+                for: value,
+                as: unwrappingOptionals(attribute.valueType),
+                model: modelName,
+                property: attribute.name,
+                dateFormatter: dateFormatter
+            )
+        }
+        return SnapshotRow(id: "\(entity.name)/\(row.primaryKey)", fields: fields)
+    }
+}
+
+private protocol OptionalAttributeType {
+    static var wrappedType: Any.Type { get }
+}
+extension Optional: OptionalAttributeType {
+    fileprivate static var wrappedType: Any.Type { Wrapped.self }
+}
+
+private func unwrappingOptionals(_ type: Any.Type) -> Any.Type {
+    var current = type
+    while let optional = current as? any OptionalAttributeType.Type { current = optional.wrappedType }
+    return current
+}
+
+private let integerTypes: [Any.Type] = [
+    Int.self, Int8.self, Int16.self, Int32.self, Int64.self,
+    UInt.self, UInt8.self, UInt16.self, UInt32.self, UInt64.self,
+]
+
+private func isSupportedAttributeType(_ type: Any.Type) -> Bool {
+    type == String.self || type == Bool.self || type == Double.self || type == Float.self
+        || type == Date.self || type == UUID.self || type == URL.self || type == Data.self
+        || integerTypes.contains { $0 == type }
+}
+
+/// The text the reflection path would record for the same value.
+private func storeText(
+    for value: SQLiteStoreReader.Value,
+    as type: Any.Type,
+    model: String,
+    property: String,
+    dateFormatter: ISO8601DateFormatter
+) throws -> String {
+    func mismatch() -> SnapshotUnsupportedAttribute {
+        SnapshotUnsupportedAttribute(model: model, property: property, type: type)
+    }
+
+    if case .null = value { return "nil" }
+
+    if type == String.self {
+        guard case .text(let text) = value else { throw mismatch() }
+        return text
+    }
+    if type == Bool.self {
+        guard case .integer(let number) = value else { throw mismatch() }
+        return number != 0 ? "true" : "false"
+    }
+    if integerTypes.contains(where: { $0 == type }) {
+        guard case .integer(let number) = value else { throw mismatch() }
+        return type == UInt64.self ? String(UInt64(bitPattern: number)) : String(number)
+    }
+    if type == Double.self || type == Float.self {
+        let number: Double
+        switch value {
+        case .real(let real):       number = real
+        case .integer(let integer): number = Double(integer)
+        default:                    throw mismatch()
+        }
+        return type == Float.self ? String(describing: Float(number)) : String(describing: number)
+    }
+    if type == Date.self {
+        let seconds: Double
+        switch value {
+        case .real(let real):       seconds = real
+        case .integer(let integer): seconds = Double(integer)
+        default:                    throw mismatch()
+        }
+        // Core Data stores dates as seconds since 2001-01-01.
+        return dateFormatter.string(from: Date(timeIntervalSinceReferenceDate: seconds))
+    }
+    if type == UUID.self {
+        switch value {
+        case .blob(let data) where data.count == 16:
+            return data.withUnsafeBytes { UUID(uuid: $0.loadUnaligned(as: uuid_t.self)) }.uuidString
+        case .text(let text):
+            guard let uuid = UUID(uuidString: text) else { throw mismatch() }
+            return uuid.uuidString
+        default:
+            throw mismatch()
+        }
+    }
+    if type == URL.self {
+        switch value {
+        case .text(let text):
+            return URL(string: text)?.absoluteString ?? text
+        case .blob(let data):
+            guard let text = String(data: data, encoding: .utf8) else { throw mismatch() }
+            return URL(string: text)?.absoluteString ?? text
+        default:
+            throw mismatch()
+        }
+    }
+    if type == Data.self {
+        guard case .blob(let data) = value else { throw mismatch() }
+        return String(describing: data)
+    }
+    throw mismatch()
 }
 
 /// The persisted properties of `T`, from the `schemaMetadata` the @Model

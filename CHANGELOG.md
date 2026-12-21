@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **`assertMigrationSnapshot` falls back to the store's SQLite tables** when
+  SwiftData's `schemaMetadata` can't be read by reflection (for example after
+  an SDK change), instead of failing. The fallback records the same JSON as the
+  reflection path. It supports `String`, the integer types, `Bool`, `Double`,
+  `Float`, `Date`, `UUID`, `URL` and `Data` attributes (each optionally), and
+  reports any other attribute type instead of guessing.
+
 ## [0.8.0] — 2026-12-21
 
 ### Added
