@@ -14,7 +14,8 @@ public import Testing
 /// the recorded JSON snapshot. On the first run (no snapshot file yet) it
 /// records the snapshot and records an issue, so a new snapshot is always
 /// approved by a second run. Snapshots live in a `__Snapshots__` folder next
-/// to the test source file unless `directory` says otherwise.
+/// to the test source file (`filePath`, which you normally leave at its
+/// default) unless `directory` says otherwise.
 ///
 /// ```swift
 /// @Test func v1ToV2KeepsPosts() async throws {
@@ -30,6 +31,7 @@ public func expectMigrationSnapshot<S: VersionedSchema>(
     plan: MigrationPlan,
     matches snapshot: String,
     directory: URL? = nil,
+    filePath: StaticString = #filePath,
     sourceLocation: SourceLocation = #_sourceLocation
 ) async throws {
     try await checkMigrationSnapshot(
@@ -38,7 +40,7 @@ public func expectMigrationSnapshot<S: VersionedSchema>(
         plan: plan,
         matches: snapshot,
         directory: directory,
-        sourceFilePath: sourceLocation.filePath,
+        sourceFilePath: String(describing: filePath),
         report: { Issue.record(Comment(rawValue: $0), sourceLocation: sourceLocation) }
     )
 }

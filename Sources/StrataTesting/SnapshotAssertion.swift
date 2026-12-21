@@ -27,7 +27,7 @@ internal import XCTest
 ///   every persisted attribute appears under its property name.
 ///
 /// This reports through `XCTFail`. In a Swift Testing suite use
-/// `expectMigrationSnapshot(fixture:through:plan:matches:directory:sourceLocation:)`.
+/// `expectMigrationSnapshot(fixture:through:plan:matches:directory:filePath:sourceLocation:)`.
 public func assertMigrationSnapshot<S: VersionedSchema>(
     fixture fixtureURL: URL,
     through finalSchema: S.Type,
