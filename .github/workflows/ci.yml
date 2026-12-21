@@ -17,13 +17,13 @@ jobs:
     name: Build & test — macOS
     runs-on: macos-15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Show toolchain
         run: swift --version && xcodebuild -version
 
       - name: Cache SwiftPM
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: .build
           key: ${{ runner.os }}-spm-${{ hashFiles('Package.resolved', 'Package.swift') }}
@@ -40,13 +40,13 @@ jobs:
     name: Build & test — iOS Simulator
     runs-on: macos-15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Show toolchain
         run: swift --version && xcodebuild -version
 
       - name: Cache SwiftPM
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: .build
           key: ios-spm-${{ hashFiles('Package.resolved', 'Package.swift') }}
@@ -111,7 +111,7 @@ jobs:
     runs-on: macos-15
     needs: macos
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Build CLI (release)
         run: swift build -c release --product strata
       - name: Verify CLI
@@ -122,7 +122,7 @@ jobs:
     name: Lint
     runs-on: macos-15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Verify Package.swift parses
         run: swift package describe
       - name: No committed build artifacts
