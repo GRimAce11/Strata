@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A model changed without a new `versionIdentifier` skipped the backup.**
+  The fast path now also compares the store's `NSStoreModelVersionHashes` with
+  the destination schema's (read from a throwaway empty store), and a changed
+  hash keeps the backup after a successful open. If hashes can't be read, the
+  identifier alone decides, as before. CloudKit stores use the identifier only.
+
 - **The journal misreported failures that restored nothing.** With
   `.backupOnly`, `.none`, or no backup, a failed migration was recorded as
   `rollbackStarted` / `rollbackCompleted`. It is now a single `migrationFailed`

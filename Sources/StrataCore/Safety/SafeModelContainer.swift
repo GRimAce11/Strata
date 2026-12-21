@@ -147,7 +147,7 @@ public enum SafeModelContainer {
         // run on every launch. Any doubt (no identifier, a different one, no
         // store yet) takes the full path below.
         if let destination = plan.stages.last?.toSchema,
-           storeIsCurrent(at: storeURL, destination: destination) {
+           storeIsCurrent(at: storeURL, destination: destination, verifyModelHashes: !isCloudKit) {
             StrataLog.safety.debug(
                 "[Strata] \(storeURL.lastPathComponent, privacy: .public) is already at the destination version; opening without backup"
             )
@@ -162,6 +162,7 @@ public enum SafeModelContainer {
         //    whether a migration ran, and give HookContext.sourceVersion the
         //    store's actual schema rather than the plan's first stage.
         let identifiersBefore = SQLiteStoreBackup.readModelVersionIdentifiers(at: storeURL)
+        let hashesBefore = SQLiteStoreBackup.readModelVersionHashes(at: storeURL)
         let sourceVersion = identifiersBefore?.first
             ?? plan.stages.first.map { String(describing: $0.fromSchema) } ?? "?"
         let destinationVersion = plan.stages.last.map { String(describing: $0.toSchema) } ?? "?"
@@ -257,10 +258,15 @@ public enum SafeModelContainer {
         //    is Core Data's store-format version and does not change on a
         //    migration, so it can't be used here.) If we can't tell, assume
         //    it ran and keep the backup.
+        //    A changed entity hash also counts: SwiftData can change the
+        //    store on open when a model changed without a new identifier.
         let identifiersAfter = SQLiteStoreBackup.readModelVersionIdentifiers(at: storeURL)
+        let hashesAfter = SQLiteStoreBackup.readModelVersionHashes(at: storeURL)
+        let hashesChanged = hashesBefore != nil && hashesAfter != nil && hashesBefore != hashesAfter
         let migrationRan = identifiersBefore == nil
             || identifiersAfter == nil
             || identifiersBefore != identifiersAfter
+            || hashesChanged
 
         if let backup {
             if migrationRan {
@@ -317,16 +323,22 @@ public enum SafeModelContainer {
         return container
     }
 
-    /// Whether the store at `url` records `destination`'s version identifier
-    /// in its metadata, i.e. it is already at the destination schema.
+    /// Whether the store at `url` is already at the destination schema:
+    /// it records `destination`'s version identifier, and (when
+    /// `verifyModelHashes` is set) its entity hashes match the schema's.
+    ///
+    /// The hash check catches `@Model` changes made without a new
+    /// `VersionedSchema` version, which SwiftData may apply on open. The
+    /// schema's hashes come from a throwaway empty store built from it, so
+    /// this costs one small container creation per launch. If either side's
+    /// hashes can't be read, the identifier alone decides.
     ///
     /// Returns `false` whenever it cannot tell (no store, no metadata, no
     /// identifier), so the caller falls back to the full, backed-up path.
-    /// This relies on each `VersionedSchema` having its own
-    /// `versionIdentifier`, which SwiftData's staged migrations need anyway.
     package static func storeIsCurrent(
         at url: URL,
-        destination: any VersionedSchema.Type
+        destination: any VersionedSchema.Type,
+        verifyModelHashes: Bool = true
     ) -> Bool {
         guard FileManager.default.fileExists(atPath: url.path),
               let stored = SQLiteStoreBackup.readModelVersionIdentifiers(at: url),
@@ -336,7 +348,36 @@ public enum SafeModelContainer {
             "\(version.major).\(version.minor).\(version.patch)",
             version.description,
         ]
-        return stored.contains(where: expected.contains)
+        guard stored.contains(where: expected.contains) else { return false }
+
+        guard verifyModelHashes,
+              let storedHashes = SQLiteStoreBackup.readModelVersionHashes(at: url),
+              let schemaHashes = modelVersionHashes(of: destination),
+              storedHashes != schemaHashes else { return true }
+
+        StrataLog.safety.notice(
+            "[Strata] \(url.lastPathComponent, privacy: .public) records the destination version identifier but its entity hashes differ; the model changed without a new version. Taking the backed-up path."
+        )
+        return false
+    }
+
+    /// The entity hashes SwiftData records for `schema`, read from an empty
+    /// throwaway store. `nil` if it can't be built or read.
+    private static func modelVersionHashes(of schema: any VersionedSchema.Type) -> [String: Data]? {
+        let directory = FileManager.default.temporaryDirectory
+            .appending(path: "strata-hashes-\(UUID().uuidString)", directoryHint: .isDirectory)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        guard (try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)) != nil
+        else { return nil }
+        let url = directory.appending(path: "hashes.store")
+        let built = Schema(versionedSchema: schema)
+        guard let container = try? ModelContainer(
+            for: built,
+            configurations: ModelConfiguration(schema: built, url: url, cloudKitDatabase: .none)
+        ) else { return nil }
+        let hashes = SQLiteStoreBackup.readModelVersionHashes(at: url)
+        withExtendedLifetime(container) {}
+        return hashes
     }
 
     /// Run a plan in "dry-run" mode: take a backup, copy the store into a

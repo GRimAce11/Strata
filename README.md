@@ -290,7 +290,8 @@ What `SafeModelContainer.make` does, with the default
 2. **Validate** the plan: every schema is listed, stages are adjacent, and no
    declared version is skipped.
    - **Fast path:** if the store already records the destination schema's
-     `versionIdentifier`, there is nothing to migrate. Strata opens the
+     `versionIdentifier` and its entity hashes match the schema's, there is
+     nothing to migrate. Strata opens the
      container directly and stops here: no backup, no journal writes, no
      hooks. This is what happens on almost every launch.
 3. **Back up** the store to `.strata-backups/backup-<timestamp>-<id>/` next to
@@ -599,12 +600,11 @@ let container = try await SafeModelContainer.make(
 )
 ```
 
-**The fast path trusts `versionIdentifier`.** A launch skips the backup when
-the store records the destination schema's `versionIdentifier`. If you change
-`@Model` types without adding a new `VersionedSchema` with a new identifier,
-SwiftData may still change the store on open, without a Strata backup. Always
-add a schema version for model changes (SwiftData's staged migrations need
-this anyway).
+**The fast-path check builds a small throwaway store each launch.** To compare
+entity hashes, Strata creates an empty store from the destination schema in a
+temporary folder and reads its hashes (a few milliseconds). If the hashes can't
+be read on either side, the `versionIdentifier` alone decides. CloudKit stores
+use the identifier only.
 
 **`Rename` and `Transform` hold captured values in memory.** Source values
 must survive from `willMigrate` to `didMigrate`, so both keep everything they
@@ -640,11 +640,6 @@ Items marked **good first issue** are self-contained; see
 [all good first issues](https://github.com/GRimAce11/Strata/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22).
 
 **Safety and correctness**
-- [ ] [#1](https://github.com/GRimAce11/Strata/issues/1) **Detect model changes without a version bump.** Compare the store's
-      `NSStoreModelVersionHashes` (in `Z_METADATA`) with the destination
-      schema, and take the backed-up path when they differ, even if the
-      `versionIdentifier` matches. Closes the fast-path gap in Known
-      limitations.
 - [ ] [#3](https://github.com/GRimAce11/Strata/issues/3) **Configurable backups:** retention period (fixed at 7 days) and backup
       location.
 
@@ -687,6 +682,7 @@ Items marked **good first issue** are self-contained; see
 - [x] No backup on launches with nothing to migrate; bounded journal (0.5.0)
 - [x] Deferred rollback; stop retrying a migration killed twice (0.6.0)
 - [x] Journal records `migrationFailed` when nothing was restored (#2)
+- [x] Model changes without a version bump take the backed-up path (#1)
 - [x] `SafeModelContainer.dryRun` — simulate without touching the real store
 - [x] `MigrationTestCase` — fixture, migrate, seed and benchmark helpers
 - [x] `assertMigrationSnapshot` — recorded, byte-stable JSON snapshots

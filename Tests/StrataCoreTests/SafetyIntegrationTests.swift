@@ -5,6 +5,29 @@ import StrataCore
 import StrataTesting
 import PostsDemo
 
+/// `PostsSchemaV2` with one more attribute but the same `versionIdentifier`:
+/// a model change made without a version bump.
+enum PostsSchemaV2Altered: VersionedSchema {
+    static let versionIdentifier = Schema.Version(2, 0, 0)
+    static let models: [any PersistentModel.Type] = [Post.self]
+
+    @Model final class Post {
+        @Attribute(.unique) var id: String
+        var title: String
+        var body: String
+        var createdAt: Date
+        var authorName: String?
+        var extra: String = ""
+
+        init(id: String, title: String, body: String, createdAt: Date) {
+            self.id = id
+            self.title = title
+            self.body = body
+            self.createdAt = createdAt
+        }
+    }
+}
+
 /// End-to-end safety behaviour of `SafeModelContainer.make` against real
 /// SwiftData stores: rollback after a failed migration, recovery after an
 /// interrupted one, and the no-backup fast path for a store that is
@@ -285,6 +308,39 @@ final class SafetyIntegrationTests: XCTestCase, MigrationTestCase {
             "Stored identifiers: \(String(describing: stored))"
         )
         XCTAssertFalse(SafeModelContainer.storeIsCurrent(at: store, destination: PostsSchemaV2.self))
+    }
+
+    func test_model_change_without_a_version_bump_is_not_current() throws {
+        let store = try fixture(schema: PostsSchemaV2Altered.self) { ctx in
+            ctx.insert(PostsSchemaV2Altered.Post(id: "p1", title: "x", body: "", createdAt: .now))
+        }
+
+        XCTAssertTrue(SafeModelContainer.storeIsCurrent(at: store, destination: PostsSchemaV2Altered.self))
+        XCTAssertTrue(
+            SafeModelContainer.storeIsCurrent(at: store, destination: PostsSchemaV2.self, verifyModelHashes: false),
+            "Precondition: the version identifier alone matches"
+        )
+        XCTAssertFalse(
+            SafeModelContainer.storeIsCurrent(at: store, destination: PostsSchemaV2.self),
+            "The entity hashes differ, so the store must not take the fast path"
+        )
+    }
+
+    func test_model_change_without_a_version_bump_takes_the_backed_up_path() async throws {
+        let store = try fixture(schema: PostsSchemaV2Altered.self) { ctx in
+            ctx.insert(PostsSchemaV2Altered.Post(id: "p1", title: "x", body: "", createdAt: .now))
+        }
+
+        // Whether SwiftData accepts the change or not, a backup must exist.
+        _ = try? await SafeModelContainer.make(
+            for: Schema(versionedSchema: PostsSchemaV2.self),
+            plan: v1ToV2,
+            storeURL: store,
+            safety: .backupAndRollback
+        )
+
+        let backups = try FileManager.default.contentsOfDirectory(atPath: backupRoot(of: store).path)
+        XCTAssertEqual(backups.count, 1)
     }
 
     func test_current_store_opens_without_backup_or_journal() async throws {

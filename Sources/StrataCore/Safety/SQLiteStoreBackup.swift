@@ -46,6 +46,27 @@ package enum SQLiteStoreBackup {
     /// Returns `nil` if the store can't be opened, has no `Z_METADATA`, or the
     /// plist is missing or malformed.
     package static func readModelVersionIdentifiers(at url: URL) -> [String]? {
+        guard let dict = readStoreMetadata(at: url),
+              let identifiers = dict["NSStoreModelVersionIdentifiers"] as? [String] else { return nil }
+        return identifiers.filter { !$0.isEmpty }
+    }
+
+    /// Read the `NSStoreModelVersionHashes` dictionary (entity name to
+    /// version hash) from the same plist.
+    ///
+    /// Core Data records a hash of each entity's definition here, so it
+    /// changes whenever a model changes, even when the `versionIdentifier`
+    /// does not. Returns `nil` if it can't be read.
+    package static func readModelVersionHashes(at url: URL) -> [String: Data]? {
+        guard let dict = readStoreMetadata(at: url),
+              let hashes = dict["NSStoreModelVersionHashes"] as? [String: Data],
+              !hashes.isEmpty else { return nil }
+        return hashes
+    }
+
+    /// The decoded `Z_METADATA.Z_PLIST` of a store, or `nil` if the store
+    /// can't be opened or has no readable metadata.
+    private static func readStoreMetadata(at url: URL) -> [String: Any]? {
         guard let db = try? openExisting(url) else { return nil }
         defer { sqlite3_close(db) }
 
@@ -59,10 +80,8 @@ package enum SQLiteStoreBackup {
         guard byteCount > 0, let rawPtr = sqlite3_column_blob(stmt, 0) else { return nil }
         let data = Data(bytes: rawPtr, count: Int(byteCount))
 
-        guard let plist = try? PropertyListSerialization.propertyList(from: data, format: nil),
-              let dict = plist as? [String: Any],
-              let identifiers = dict["NSStoreModelVersionIdentifiers"] as? [String] else { return nil }
-        return identifiers.filter { !$0.isEmpty }
+        guard let plist = try? PropertyListSerialization.propertyList(from: data, format: nil) else { return nil }
+        return plist as? [String: Any]
     }
 
     /// Copy the committed state of `source` into `destination` atomically.
