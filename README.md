@@ -183,7 +183,8 @@ the backup automatically (see [Crash recovery](#crash-recovery)).
 | `Backfill(\.x) { ... }` | Body | Populate a new property from existing data |
 | `Transform(from:to:capture:build:)` | Capture + Body | Rebuild entities of one type into another |
 | `DeleteAll(M.self)` | Body | Remove every row of a model |
-| `DeleteWhere(M.self) { ... }` | Body | Remove rows matching a predicate |
+| `DeleteWhere(M.self, predicate: #Predicate { ... })` | Body | Remove rows matching a predicate, filtered in SQLite and deleted in batches |
+| `DeleteWhere(M.self) { ... }` | Body | Remove rows matching a closure (evaluated in Swift; for conditions a predicate can't express) |
 | `CustomOperation("...") { ... }` | Body | Escape hatch for arbitrary `ModelContext` work |
 | `Assert.noNulls(\.x)` | Assertion | Post-condition: no nil values |
 | `Assert.unique(\.x)` | Assertion | Post-condition: all values distinct |
@@ -674,8 +675,6 @@ Items marked **good first issue** are self-contained; see
 [all good first issues](https://github.com/GRimAce11/Strata/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22).
 
 **Operations**
-- [ ] [#4](https://github.com/GRimAce11/Strata/issues/4) **`DeleteWhere` with `#Predicate`.** Push the filter down to SQLite
-      instead of checking every row in Swift.
 - [ ] [#5](https://github.com/GRimAce11/Strata/issues/5) **Bounded-memory `Rename`.** Spill captured values to disk (or a temp
       SQLite table) past a threshold, so very large stores don't hold them all
       in memory.
@@ -714,6 +713,7 @@ Items marked **good first issue** are self-contained; see
 - [x] Journal records `migrationFailed` when nothing was restored (#2)
 - [x] Model changes without a version bump take the backed-up path (#1)
 - [x] Configurable backup retention and location via `BackupPolicy` (#3)
+- [x] `DeleteWhere` with `#Predicate`, filtered in SQLite (#4)
 - [x] `SafeModelContainer.dryRun` — simulate without touching the real store
 - [x] `MigrationTestCase` — fixture, migrate, seed and benchmark helpers
 - [x] `assertMigrationSnapshot` — recorded, byte-stable JSON snapshots

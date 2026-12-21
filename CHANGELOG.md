@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`DeleteWhere(_:predicate:)`** takes a `#Predicate`. SQLite does the
+  filtering and rows are deleted and saved in batches, so memory stays bounded.
+  The closure form is unchanged.
 - **DocC articles** for StrataCore, "Getting Started" and "Recovering from a
   Failed Migration", shown on the Swift Package Index.
 - **A flow chart of the safety lifecycle** in the README (`docs/safety-lifecycle.svg`).

@@ -38,6 +38,55 @@ final class OperationTests: XCTestCase, MigrationTestCase {
         XCTAssertEqual(titles, ["keep"])
     }
 
+    /// The `#Predicate` form filters in SQLite and deletes in batches; every
+    /// match must go and every other row must stay, whatever the batch size.
+    func test_DeleteWhere_with_a_predicate_removes_matches_and_keeps_the_rest() async throws {
+        let store = try fixture(schema: PostsSchemaV1.self) { ctx in
+            for i in 0..<5 {
+                ctx.insert(PostsSchemaV1.Post(id: "x\(i)", title: "x\(i)", body: "", createdAt: .now))
+            }
+            for i in 0..<3 {
+                ctx.insert(PostsSchemaV1.Post(id: "k\(i)", title: "keep\(i)", body: "", createdAt: .now))
+            }
+        }
+
+        let plan = MigrationPlan(schemas: [PostsSchemaV1.self, PostsSchemaV2.self]) {
+            Stage(from: PostsSchemaV1.self, to: PostsSchemaV2.self) {
+                DeleteWhere(
+                    PostsSchemaV2.Post.self,
+                    batchSize: 2,
+                    predicate: #Predicate<PostsSchemaV2.Post> { $0.title.contains("x") }
+                )
+            }
+        }
+
+        let container = try await migrate(store: store, to: PostsSchemaV2.self, plan: plan)
+        let titles = try ModelContext(container)
+            .fetch(FetchDescriptor<PostsSchemaV2.Post>())
+            .map(\.title)
+            .sorted()
+        XCTAssertEqual(titles, ["keep0", "keep1", "keep2"])
+    }
+
+    func test_DeleteWhere_with_a_predicate_that_matches_nothing_deletes_nothing() async throws {
+        let store = try fixture(schema: PostsSchemaV1.self) { ctx in
+            ctx.insert(PostsSchemaV1.Post(id: "a", title: "keep", body: "", createdAt: .now))
+        }
+
+        let plan = MigrationPlan(schemas: [PostsSchemaV1.self, PostsSchemaV2.self]) {
+            Stage(from: PostsSchemaV1.self, to: PostsSchemaV2.self) {
+                DeleteWhere(
+                    PostsSchemaV2.Post.self,
+                    predicate: #Predicate<PostsSchemaV2.Post> { $0.title == "nothing" }
+                )
+            }
+        }
+
+        let container = try await migrate(store: store, to: PostsSchemaV2.self, plan: plan)
+        let titles = try ModelContext(container).fetch(FetchDescriptor<PostsSchemaV2.Post>()).map(\.title)
+        XCTAssertEqual(titles, ["keep"])
+    }
+
     /// `@Model` properties are not `@objc`, so the name must come from the
     /// key path's description rather than `_kvcKeyPathString`.
     func test_property_name_resolves_for_model_key_paths() {

@@ -41,26 +41,40 @@ public struct DeleteAll<Model: PersistentModel>: MigrationOperation {
     }
 }
 
-/// Delete entities matching a predicate.
+/// Delete entities matching a condition.
+///
+/// There are two forms. Use the `#Predicate` form when the condition can be
+/// written as a predicate; SQLite does the filtering and only one batch of
+/// rows is in memory at a time:
 ///
 /// ```swift
-/// DeleteWhere(PostV2.self) { $0.isLegacy }
+/// DeleteWhere(PostV2.self, predicate: #Predicate { $0.isLegacy })
 /// ```
 ///
-/// > Note: The predicate is evaluated in Swift (not pushed down to
-/// > sqlite), so this is `O(n)` in the number of entities. For very
-/// > large stores where only a subset of rows match, prefer a
-/// > ``CustomOperation`` with a `Predicate<Model>` pushed to SQLite.
+/// Use the closure form for conditions a predicate can't express:
 ///
-/// > Note: Matching rows are collected during the scan and deleted after
-/// > it, and the orchestrator saves the deletions. Peak memory is
-/// > proportional to the number of matching rows.
+/// ```swift
+/// DeleteWhere(PostV2.self) { $0.title.hasPrefix("tmp-") }
+/// ```
+///
+/// > Note: The closure form is evaluated in Swift, not by SQLite, so it is
+/// > `O(n)` in the number of entities. Matching rows are collected during the
+/// > scan and deleted after it, and the orchestrator saves the deletions, so
+/// > peak memory is proportional to the number of matching rows. For very
+/// > large stores prefer the `#Predicate` form.
 public struct DeleteWhere<Model: PersistentModel>: MigrationOperation {
     public let description: String
+
+    /// The condition, as a closure. For the `#Predicate` form this evaluates
+    /// the predicate in Swift; the operation itself filters in SQLite.
     public let predicate: @Sendable (Model) -> Bool
 
-    /// Rows scanned per fetch. Default 500.
+    /// Rows scanned per fetch (closure form) or deleted per batch
+    /// (`#Predicate` form). Default 500.
     public let batchSize: Int
+
+    /// Set by the `#Predicate` form; `nil` for the closure form.
+    private let storePredicate: Predicate<Model>?
 
     public init(
         _ model: Model.Type,
@@ -70,9 +84,51 @@ public struct DeleteWhere<Model: PersistentModel>: MigrationOperation {
         self.description = "DeleteWhere \(Model.self)"
         self.batchSize = batchSize
         self.predicate = predicate
+        self.storePredicate = nil
+    }
+
+    /// Delete the rows matching `predicate`, filtering in SQLite.
+    ///
+    /// Rows are deleted and saved in batches of `batchSize`, so memory stays
+    /// bounded however many rows match.
+    public init(
+        _ model: Model.Type,
+        batchSize: Int = 500,
+        predicate: Predicate<Model>
+    ) {
+        self.description = "DeleteWhere \(Model.self) (predicate)"
+        self.batchSize = batchSize
+        self.predicate = { row in (try? predicate.evaluate(row)) ?? false }
+        self.storePredicate = predicate
     }
 
     public func didMigrate(_ context: ModelContext, stash: MigrationStash) throws {
+        if let storePredicate {
+            try deleteMatching(storePredicate, in: context)
+        } else {
+            try deleteByScanning(in: context)
+        }
+    }
+
+    private func deleteMatching(_ predicate: Predicate<Model>, in context: ModelContext) throws {
+        // After each save the deleted rows no longer match, so every fetch
+        // starts again at offset 0 and returns the next batch of matches.
+        var removed = 0
+        while true {
+            var descriptor = FetchDescriptor<Model>(predicate: predicate)
+            descriptor.fetchLimit = batchSize
+            let batch = try context.fetch(descriptor)
+            guard !batch.isEmpty else { break }
+            for object in batch { context.delete(object) }
+            try context.save()
+            removed += batch.count
+        }
+        StrataLog.operation.debug(
+            "DeleteWhere (predicate) removed \(removed, privacy: .public) row(s) of \(String(describing: Model.self), privacy: .public)"
+        )
+    }
+
+    private func deleteByScanning(in context: ModelContext) throws {
         // Scan everything first, then delete. Deleting during the scan would
         // shift the offset pages: fetches include unsaved changes by default,
         // so deleted rows drop out of later pages and the rows that move up
