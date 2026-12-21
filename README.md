@@ -645,10 +645,12 @@ Items marked **good first issue** are self-contained; see
       schema, and take the backed-up path when they differ, even if the
       `versionIdentifier` matches. Closes the fast-path gap in Known
       limitations.
-- [ ] [#2](https://github.com/GRimAce11/Strata/issues/2) **Accurate journal entries for `.backupOnly` / `.none`.** A failed
-      migration is recorded as `rollbackStarted` / `rollbackCompleted` even
-      when nothing was restored. Record a distinct "failed, not rolled back"
-      event instead. *(good first issue)*
+- [ ] [#2](https://github.com/GRimAce11/Strata/issues/2) **Accurate journal entries for `.backupOnly` / `.none`.** With these
+      levels a failed migration is still recorded as `rollbackStarted` /
+      `rollbackCompleted` although nothing was restored. (With
+      `.backupAndRollback` the plan now stays open until the next launch
+      restores it.) Record a distinct "failed, not rolled back" event
+      instead. *(good first issue)*
 - [ ] [#3](https://github.com/GRimAce11/Strata/issues/3) **Configurable backups:** retention period (fixed at 7 days) and backup
       location.
 
@@ -672,7 +674,7 @@ Items marked **good first issue** are self-contained; see
 **Tooling and docs**
 - [ ] [#10](https://github.com/GRimAce11/Strata/issues/10) **`strata drift` against declared schemas** — load a compiled schema
       module (or a JSON export of it) so the CLI can compare without Swift code.
-- [ ] [#11](https://github.com/GRimAce11/Strata/issues/11) **CI on current GitHub Actions** — `actions/checkout` and
+- [x] [#11](https://github.com/GRimAce11/Strata/issues/11) **CI on current GitHub Actions** — `actions/checkout` and
       `actions/cache` still run on the deprecated Node.js 20. *(good first issue)*
 - [ ] [#12](https://github.com/GRimAce11/Strata/issues/12) **A visual for the README** — a GIF of `strata inspect`, or a diagram of
       backup → migrate → rollback. *(good first issue)*
