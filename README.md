@@ -662,7 +662,7 @@ Items marked **good first issue** are self-contained; see
       `assertObservableState` (`#expect`-based, no `XCTFail`).
 - [ ] [#8](https://github.com/GRimAce11/Strata/issues/8) **Snapshot values without reflection.** Read attribute values from the
       store's SQLite tables as a fallback when `schemaMetadata` can't be read.
-- [ ] [#9](https://github.com/GRimAce11/Strata/issues/9) **More operation tests** — `Transform` and `DeleteAll` have no dedicated
+- [x] [#9](https://github.com/GRimAce11/Strata/issues/9) **More operation tests** — `Transform` and `DeleteAll` have no dedicated
       tests yet. *(good first issue)*
 
 **Tooling and docs**
