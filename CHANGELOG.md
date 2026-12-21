@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.1] — 2026-12-21
+
 ### Fixed
 
 - **A model changed without a new `versionIdentifier` skipped the backup.**
@@ -14,11 +16,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the destination schema's (read from a throwaway empty store), and a changed
   hash keeps the backup after a successful open. If hashes can't be read, the
   identifier alone decides, as before. CloudKit stores use the identifier only.
-
 - **The journal misreported failures that restored nothing.** With
   `.backupOnly`, `.none`, or no backup, a failed migration was recorded as
   `rollbackStarted` / `rollbackCompleted`. It is now a single `migrationFailed`
   entry, which closes the plan and is not counted as an interrupted attempt.
+
+### Changed
+
+- The journal has a new `migrationFailed` event. If you downgrade to 0.6.0 or
+  earlier after a migration failed under 0.6.1, the older version doesn't know
+  the event and treats that plan as interrupted, restoring its backup once.
 
 ## [0.6.0] — 2026-12-21
 
@@ -393,7 +400,8 @@ introspection has a stable protocol seam but is not yet implemented).
 - CloudKit-synced stores are not yet supported.
 - `StoreIntrospector`'s SQLite backend is not yet implemented.
 
-[Unreleased]: https://github.com/GRimAce11/Strata/compare/0.6.0...HEAD
+[Unreleased]: https://github.com/GRimAce11/Strata/compare/0.6.1...HEAD
+[0.6.1]: https://github.com/GRimAce11/Strata/compare/0.6.0...0.6.1
 [0.6.0]: https://github.com/GRimAce11/Strata/compare/0.5.0...0.6.0
 [0.5.0]: https://github.com/GRimAce11/Strata/compare/0.4.1...0.5.0
 [0.4.1]: https://github.com/GRimAce11/Strata/compare/0.4.0...0.4.1
