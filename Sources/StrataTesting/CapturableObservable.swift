@@ -92,26 +92,40 @@ public func captureProperties(of object: some AnyObject) -> [String: String] {
 ///     "isLoading": "false",
 /// ])
 /// ```
+///
+/// This reports through `XCTFail`. In a Swift Testing suite use
+/// `expectObservableState(of:matches:sourceLocation:)`.
 public func assertObservableState(
     of object: some AnyObject,
     matches expected: [String: String],
     file: StaticString = #filePath,
     line: UInt = #line
 ) {
+    for failure in observableStateFailures(of: object, matches: expected) {
+        XCTFail(failure, file: file, line: line)
+    }
+}
+
+/// The comparison behind both ``assertObservableState(of:matches:file:line:)``
+/// (XCTest) and its Swift Testing counterpart: one message per mismatch.
+func observableStateFailures(
+    of object: some AnyObject,
+    matches expected: [String: String]
+) -> [String] {
     let actual = captureProperties(of: object)
+    var failures: [String] = []
     for (key, expectedValue) in expected.sorted(by: { $0.key < $1.key }) {
         guard let actualValue = actual[key] else {
-            XCTFail(
-                "Property '\(key)' not found in captured state. Available: \(actual.keys.sorted().joined(separator: ", "))",
-                file: file, line: line
+            failures.append(
+                "Property '\(key)' not found in captured state. Available: \(actual.keys.sorted().joined(separator: ", "))"
             )
             continue
         }
         if actualValue != expectedValue {
-            XCTFail(
-                "Observable state mismatch for '\(key)': expected \"\(expectedValue)\", got \"\(actualValue)\"",
-                file: file, line: line
+            failures.append(
+                "Observable state mismatch for '\(key)': expected \"\(expectedValue)\", got \"\(actualValue)\""
             )
         }
     }
+    return failures
 }

@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Swift Testing variants** of the assertions: `expectMigrationSnapshot(fixture:through:plan:matches:directory:sourceLocation:)`
+  and `expectObservableState(of:matches:sourceLocation:)`. They report through
+  `Issue.record` and share their comparison code with the XCTest versions.
 - **`assertMigrationSnapshot` falls back to the store's SQLite tables** when
   SwiftData's `schemaMetadata` can't be read by reflection (for example after
   an SDK change), instead of failing. The fallback records the same JSON as the

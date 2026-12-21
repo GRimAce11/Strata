@@ -25,6 +25,9 @@ internal import XCTest
 /// - All other scalar values use `String(describing:)`.
 /// - Values are read through each model's `schemaMetadata` key paths, so
 ///   every persisted attribute appears under its property name.
+///
+/// This reports through `XCTFail`. In a Swift Testing suite use
+/// `expectMigrationSnapshot(fixture:through:plan:matches:directory:sourceLocation:)`.
 public func assertMigrationSnapshot<S: VersionedSchema>(
     fixture fixtureURL: URL,
     through finalSchema: S.Type,
@@ -33,6 +36,29 @@ public func assertMigrationSnapshot<S: VersionedSchema>(
     directory: URL? = nil,
     file: StaticString = #filePath,
     line: UInt = #line
+) async throws {
+    try await checkMigrationSnapshot(
+        fixture: fixtureURL,
+        through: finalSchema,
+        plan: plan,
+        matches: snapshot,
+        directory: directory,
+        sourceFilePath: String(describing: file),
+        report: { XCTFail($0, file: file, line: line) }
+    )
+}
+
+/// The comparison behind both ``assertMigrationSnapshot(fixture:through:plan:matches:directory:file:line:)``
+/// (XCTest) and its Swift Testing counterpart: runs the migration, serializes
+/// the result, and hands every failure message to `report`.
+func checkMigrationSnapshot<S: VersionedSchema>(
+    fixture fixtureURL: URL,
+    through finalSchema: S.Type,
+    plan: MigrationPlan,
+    matches snapshot: String,
+    directory: URL?,
+    sourceFilePath: String,
+    report: (String) -> Void
 ) async throws {
     let container = try await SafeModelContainer.make(
         for: Schema(versionedSchema: finalSchema),
@@ -43,7 +69,7 @@ public func assertMigrationSnapshot<S: VersionedSchema>(
 
     let actual = try snapshotJSON(from: ModelContext(container), schema: finalSchema)
 
-    let snapshotDir = directory ?? URL(fileURLWithPath: String(describing: file))
+    let snapshotDir = directory ?? URL(fileURLWithPath: sourceFilePath)
         .deletingLastPathComponent()
         .appending(path: "__Snapshots__", directoryHint: .isDirectory)
     let snapshotURL = snapshotDir.appending(path: snapshot)
@@ -51,10 +77,7 @@ public func assertMigrationSnapshot<S: VersionedSchema>(
     if !FileManager.default.fileExists(atPath: snapshotURL.path) {
         try FileManager.default.createDirectory(at: snapshotDir, withIntermediateDirectories: true)
         try actual.write(to: snapshotURL)
-        XCTFail(
-            "Recorded new snapshot at \(snapshotURL.path). Re-run the test to verify.",
-            file: file, line: line
-        )
+        report("Recorded new snapshot at \(snapshotURL.path). Re-run the test to verify.")
         return
     }
 
@@ -62,15 +85,14 @@ public func assertMigrationSnapshot<S: VersionedSchema>(
     if actual != expected {
         let actualText = String(data: actual, encoding: .utf8) ?? "<binary>"
         let expectedText = String(data: expected, encoding: .utf8) ?? "<binary>"
-        XCTFail(
+        report(
             """
             Migration snapshot mismatch (\(snapshot)).
             --- expected
             \(expectedText.prefix(2000))
             +++ actual
             \(actualText.prefix(2000))
-            """,
-            file: file, line: line
+            """
         )
     }
 }

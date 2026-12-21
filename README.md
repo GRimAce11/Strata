@@ -481,6 +481,20 @@ try await assertMigrationSnapshot(
 
 The JSON is sorted and pretty-printed so diffs are reviewable in code review.
 
+In a Swift Testing suite use `expectMigrationSnapshot`, which takes the same
+arguments and reports through `Issue.record` instead of `XCTFail`:
+
+```swift
+@Test func v1ToV4KeepsPosts() async throws {
+    try await expectMigrationSnapshot(
+        fixture: v1Store,
+        through: SchemaV4.self,
+        plan: MyPlan.plan,
+        matches: "v1_to_v4.json"
+    )
+}
+```
+
 ### Observable view model assertions
 
 `CapturableObservable` lets you snapshot an `@Observable` view model before and after a migration and assert on its state.
@@ -517,6 +531,9 @@ assertObservableState(of: viewModel, matches: [
     "isLoading": "false",
 ])
 ```
+
+In Swift Testing, call `expectObservableState(of:matches:)` the same way; it
+records an issue for each mismatch instead of calling `XCTFail`.
 
 ### Performance
 
@@ -658,9 +675,10 @@ snapshot. The fallback supports `String`, integers, `Bool`, `Double`, `Float`,
 `Date`, `UUID`, `URL` and `Data` attributes; for a model with any other
 attribute type it throws a clear error instead of recording a guess.
 
-**Test helpers report through XCTest.** `assertMigrationSnapshot` and
-`assertObservableState` call `XCTFail`; there is no Swift Testing (`#expect`)
-variant yet. `fixture`, `migrate` and the other helpers work in both.
+**Two flavours of assertion.** `assertMigrationSnapshot` and
+`assertObservableState` report through `XCTFail`; in Swift Testing use
+`expectMigrationSnapshot` and `expectObservableState`, which report through
+`Issue.record`. `fixture`, `migrate` and the other helpers work in both.
 
 **`strata drift` requires a compiled schema.** The CLI can print the raw on-disk
 schema but comparing it against a declared `VersionedSchema` requires calling
@@ -685,8 +703,6 @@ Items marked **good first issue** are self-contained; see
       operation), so apps can show a progress view.
 
 **Testing**
-- [ ] [#7](https://github.com/GRimAce11/Strata/issues/7) **Swift Testing variants** of `assertMigrationSnapshot` and
-      `assertObservableState` (`#expect`-based, no `XCTFail`).
 - [x] [#9](https://github.com/GRimAce11/Strata/issues/9) **More operation tests** — `Transform` and `DeleteAll` have no dedicated
       tests yet. *(good first issue)*
 
@@ -715,6 +731,7 @@ Items marked **good first issue** are self-contained; see
 - [x] Model changes without a version bump take the backed-up path (#1)
 - [x] Configurable backup retention and location via `BackupPolicy` (#3)
 - [x] `DeleteWhere` with `#Predicate`, filtered in SQLite (#4)
+- [x] Swift Testing variants `expectMigrationSnapshot` and `expectObservableState` (#7)
 - [x] Snapshot assertions fall back to the store's SQLite tables if SwiftData's metadata can't be read (#8)
 - [x] `SafeModelContainer.dryRun` — simulate without touching the real store
 - [x] `MigrationTestCase` — fixture, migrate, seed and benchmark helpers
