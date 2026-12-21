@@ -296,6 +296,149 @@ final class SafetyIntegrationTests: XCTestCase, MigrationTestCase {
         XCTAssertEqual(journal.interruptedAttempts(toVersion: "2", appVersion: app), 0)
     }
 
+    // MARK: - Backup policy
+
+    private func makeTempDirectory() throws -> URL {
+        let url = FileManager.default.temporaryDirectory
+            .appending(path: "strata-policy-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        return url
+    }
+
+    /// Takes `ages.count` backups and sets each one's creation date to that
+    /// many days ago. Returns them in the same order as `ages`.
+    private func makeBackups(of store: URL, policy: BackupPolicy, agesInDays ages: [Double]) throws -> [URL] {
+        try ages.map { age in
+            let backup = try XCTUnwrap(BackupManager(storeURL: store, policy: policy).makeBackup())
+            try FileManager.default.setAttributes(
+                [.creationDate: Date().addingTimeInterval(-age * 86_400)],
+                ofItemAtPath: backup.path
+            )
+            return backup
+        }
+    }
+
+    func test_default_policy_keeps_todays_behaviour() throws {
+        let store = try makeV1Store(titles: ["x"])
+        XCTAssertEqual(BackupPolicy.default, BackupPolicy(retentionDays: 7, maxBackups: nil, directory: nil))
+        XCTAssertEqual(BackupManager(storeURL: store).backupRoot.path, backupRoot(of: store).path)
+    }
+
+    func test_prune_removes_backups_older_than_the_retention() throws {
+        let store = try makeV1Store(titles: ["x"])
+        let policy = BackupPolicy(retentionDays: 7)
+        let backups = try makeBackups(of: store, policy: policy, agesInDays: [10, 1])
+
+        BackupManager(storeURL: store, policy: policy).prune()
+
+        XCTAssertFalse(FileManager.default.fileExists(atPath: backups[0].path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: backups[1].path))
+    }
+
+    func test_longer_retention_keeps_older_backups() throws {
+        let store = try makeV1Store(titles: ["x"])
+        let policy = BackupPolicy(retentionDays: 30)
+        let backups = try makeBackups(of: store, policy: policy, agesInDays: [10, 1])
+
+        BackupManager(storeURL: store, policy: policy).prune()
+
+        XCTAssertTrue(backups.allSatisfy { FileManager.default.fileExists(atPath: $0.path) })
+    }
+
+    func test_prune_keeps_only_the_newest_maxBackups() throws {
+        let store = try makeV1Store(titles: ["x"])
+        let policy = BackupPolicy(retentionDays: 30, maxBackups: 2)
+        let backups = try makeBackups(of: store, policy: policy, agesInDays: [4, 1, 3, 2])
+
+        BackupManager(storeURL: store, policy: policy).prune()
+
+        let survivors = backups.filter { FileManager.default.fileExists(atPath: $0.path) }
+        XCTAssertEqual(Set(survivors), [backups[1], backups[3]], "The 1-day and 2-day backups are the newest")
+    }
+
+    func test_maxBackups_below_one_still_keeps_the_newest() throws {
+        let store = try makeV1Store(titles: ["x"])
+        let policy = BackupPolicy(retentionDays: 30, maxBackups: 0)
+        let backups = try makeBackups(of: store, policy: policy, agesInDays: [3, 1])
+
+        BackupManager(storeURL: store, policy: policy).prune()
+
+        XCTAssertEqual(backups.filter { FileManager.default.fileExists(atPath: $0.path) }, [backups[1]])
+    }
+
+    func test_prune_leaves_folders_that_are_not_backups() throws {
+        let store = try makeV1Store(titles: ["x"])
+        let policy = BackupPolicy(retentionDays: 0)
+        let manager = BackupManager(storeURL: store, policy: policy)
+        _ = try makeBackups(of: store, policy: policy, agesInDays: [2])
+        let stranger = manager.backupRoot.appending(path: "keep-me", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: stranger, withIntermediateDirectories: true)
+        try FileManager.default.setAttributes(
+            [.creationDate: Date().addingTimeInterval(-90 * 86_400)], ofItemAtPath: stranger.path
+        )
+
+        manager.prune()
+
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: manager.backupRoot.path), ["keep-me"])
+    }
+
+    func test_backups_go_to_the_custom_directory() async throws {
+        let store = try makeV1Store(titles: ["Old"])
+        let custom = try makeTempDirectory()
+        let policy = BackupPolicy(retentionDays: 30, directory: custom)
+
+        _ = try await SafeModelContainer.make(
+            for: Schema(versionedSchema: PostsSchemaV2.self),
+            plan: v1ToV2,
+            storeURL: store,
+            safety: .backupAndRollback,
+            backupPolicy: policy
+        )
+
+        XCTAssertFalse(FileManager.default.fileExists(atPath: backupRoot(of: store).path),
+                       "Nothing should be written next to the store")
+        let perStore = custom.appending(path: store.lastPathComponent, directoryHint: .isDirectory)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: perStore.path).count, 1)
+    }
+
+    func test_zero_retention_deletes_the_backup_after_a_successful_migration() async throws {
+        let store = try makeV1Store(titles: ["Old"])
+
+        _ = try await SafeModelContainer.make(
+            for: Schema(versionedSchema: PostsSchemaV2.self),
+            plan: v1ToV2,
+            storeURL: store,
+            safety: .backupAndRollback,
+            backupPolicy: BackupPolicy(retentionDays: 0)
+        )
+
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: backupRoot(of: store).path).count, 0)
+    }
+
+    /// Recovery restores the path recorded in the journal, so it still
+    /// finds a backup after the policy's directory changed.
+    func test_recovery_finds_a_backup_in_a_directory_the_policy_no_longer_names() async throws {
+        let store = try makeV1Store(titles: ["Keep me"])
+        let custom = try makeTempDirectory()
+        let backup = try XCTUnwrap(
+            BackupManager(storeURL: store, policy: BackupPolicy(directory: custom)).makeBackup()
+        )
+        let journal = MigrationJournal(storeURL: store)
+        journal.append(.migrationStarted(planID: "crashed", fromVersion: "1.0.0", toVersion: "2.0.0", storeFile: store.lastPathComponent))
+        journal.append(.backupCreated(planID: "crashed", backupPath: backup.path))
+        try replaceStore(store, with: try makeV1Store(titles: []))
+
+        let container = try await SafeModelContainer.make(
+            for: Schema(versionedSchema: PostsSchemaV2.self),
+            plan: v1ToV2,
+            storeURL: store,
+            safety: .backupAndRollback   // default policy: a different directory
+        )
+
+        let titles = try ModelContext(container).fetch(FetchDescriptor<PostsSchemaV2.Post>()).map(\.title)
+        XCTAssertEqual(titles, ["Keep me"])
+    }
+
     // MARK: - Fast path
 
     /// The fast path depends on SwiftData recording the schema's version

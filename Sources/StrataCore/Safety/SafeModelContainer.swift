@@ -51,6 +51,9 @@ public enum SafeModelContainer {
     ///   - storeURL: Filesystem URL of the SwiftData store.
     ///   - safety: Backup/rollback behavior. Defaults to
     ///     ``Safety/backupAndRollback``.
+    ///   - backupPolicy: How long backups are kept and where they are
+    ///     written. Defaults to ``BackupPolicy/default`` (7 days, next to the
+    ///     store).
     ///   - cloudKitDatabase: CloudKit database for the primary store. Pass
     ///     `.private("iCloud.com.example.MyApp")` or `.automatic` if the
     ///     store is iCloud-synced; omit (`nil`, the default) for a
@@ -71,6 +74,7 @@ public enum SafeModelContainer {
         plan: MigrationPlan,
         storeURL: URL,
         safety: Safety = .backupAndRollback,
+        backupPolicy: BackupPolicy = .default,
         cloudKitDatabase: ModelConfiguration.CloudKitDatabase? = nil,
         configurations: [ModelConfiguration] = []
     ) async throws -> ModelContainer {
@@ -184,7 +188,7 @@ public enum SafeModelContainer {
         //    (store doesn't exist yet) — nothing to back up.
         let backup: URL?
         if effectiveSafety != .none {
-            backup = try BackupManager(storeURL: storeURL).makeBackup()
+            backup = try BackupManager(storeURL: storeURL, policy: backupPolicy).makeBackup()
         } else {
             backup = nil
         }
@@ -273,7 +277,7 @@ public enum SafeModelContainer {
                 StrataLog.safety.notice(
                     "[Strata] Migration succeeded for \(storeURL.lastPathComponent, privacy: .public)"
                 )
-                BackupManager(storeURL: storeURL).pruneOlderThan(daysToKeep: 7)
+                BackupManager(storeURL: storeURL, policy: backupPolicy).prune()
             } else {
                 // No migration ran — the store was already current. Discard the
                 // tentative backup so we don't accumulate one per launch.

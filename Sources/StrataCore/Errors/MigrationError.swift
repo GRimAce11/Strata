@@ -42,7 +42,7 @@ public enum MigrationError: Error, Sendable, CustomStringConvertible {
 
     /// The migration itself failed. If `backupAvailableAt` is non-nil, the
     /// original store is restored from it by the next
-    /// ``SafeModelContainer/make(for:plan:storeURL:safety:cloudKitDatabase:configurations:)``
+    /// ``SafeModelContainer/make(for:plan:storeURL:safety:backupPolicy:cloudKitDatabase:configurations:)``
     /// (before any container opens), not at the moment of failure. Open the
     /// store only through `make` until then.
     case migrationFailed(underlying: any Error, backupAvailableAt: URL?)

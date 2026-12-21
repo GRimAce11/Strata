@@ -295,7 +295,7 @@ What `SafeModelContainer.make` does, with the default
      container directly and stops here: no backup, no journal writes, no
      hooks. This is what happens on almost every launch.
 3. **Back up** the store to `.strata-backups/backup-<timestamp>-<id>/` next to
-   it, using SQLite's online backup API. The copy is a single consistent file,
+   it (or to your `BackupPolicy.directory`), using SQLite's online backup API. The copy is a single consistent file,
    even if the store has an un-checkpointed `-wal`.
 4. Run the `preMigration` hook. If it throws, the store is restored (on the
    next launch; see below).
@@ -321,6 +321,37 @@ container alive from a `preMigration` hook.
 | `.backupAndRollback` (default) | ✅ | ✅ |
 | `.backupOnly` | ✅ | ❌ (backup kept for manual recovery) |
 | `.none` | ❌ | ❌ |
+
+### Backup policy
+
+By default backups live in `.strata-backups/` next to the store and are deleted
+7 days after a successful migration. Pass a `BackupPolicy` to change that:
+
+```swift
+let container = try await SafeModelContainer.make(
+    for: Schema(versionedSchema: SchemaV4.self),
+    plan: MyMigrationPlan.plan,
+    storeURL: storeURL,
+    backupPolicy: BackupPolicy(
+        retentionDays: 14,                 // default 7
+        maxBackups: 2,                     // default: no limit
+        directory: applicationSupportURL   // default: next to the store
+    )
+)
+```
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `retentionDays` | `7` | After a successful migration, backups older than this are deleted. `0` deletes every backup, including the one just taken. |
+| `maxBackups` | `nil` | After a successful migration, only this many of the newest backups are kept (at least 1). |
+| `directory` | `nil` | Where backups go. Strata adds a subfolder named after the store file, so stores can share one folder. |
+
+Retention runs only after a successful migration, so the backup of a failed
+one is never pruned by that launch. Only folders named `backup-*` are
+touched. Crash recovery restores the backup path recorded in the journal, so
+changing `directory` between launches never strands a backup. Make sure a
+custom directory is somewhere your app can write to and that you want included
+in (or excluded from) device backups.
 
 ### Crash recovery
 
@@ -639,10 +670,6 @@ so we can agree on the approach (see [CONTRIBUTING.md](CONTRIBUTING.md)).
 Items marked **good first issue** are self-contained; see
 [all good first issues](https://github.com/GRimAce11/Strata/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22).
 
-**Safety and correctness**
-- [ ] [#3](https://github.com/GRimAce11/Strata/issues/3) **Configurable backups:** retention period (fixed at 7 days) and backup
-      location.
-
 **Operations**
 - [ ] [#4](https://github.com/GRimAce11/Strata/issues/4) **`DeleteWhere` with `#Predicate`.** Push the filter down to SQLite
       instead of checking every row in Swift.
@@ -683,6 +710,7 @@ Items marked **good first issue** are self-contained; see
 - [x] Deferred rollback; stop retrying a migration killed twice (0.6.0)
 - [x] Journal records `migrationFailed` when nothing was restored (#2)
 - [x] Model changes without a version bump take the backed-up path (#1)
+- [x] Configurable backup retention and location via `BackupPolicy` (#3)
 - [x] `SafeModelContainer.dryRun` — simulate without touching the real store
 - [x] `MigrationTestCase` — fixture, migrate, seed and benchmark helpers
 - [x] `assertMigrationSnapshot` — recorded, byte-stable JSON snapshots

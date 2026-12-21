@@ -10,16 +10,24 @@ import Foundation
 /// file was present at copy time.
 package struct BackupManager {
 
-    /// Where backups are placed: a sibling directory of the store named
-    /// `.strata-backups/`. Each backup is a timestamped subdirectory.
+    /// Where backups are placed: by default a sibling directory of the store
+    /// named `.strata-backups/`, or a folder named after the store inside
+    /// ``BackupPolicy/directory``. Each backup is a timestamped subdirectory.
     package let backupRoot: URL
     package let storeURL: URL
+    package let policy: BackupPolicy
 
-    package init(storeURL: URL) {
+    package init(storeURL: URL, policy: BackupPolicy = .default) {
         self.storeURL = storeURL
-        self.backupRoot = storeURL
-            .deletingLastPathComponent()
-            .appending(path: ".strata-backups", directoryHint: .isDirectory)
+        self.policy = policy
+        if let directory = policy.directory {
+            self.backupRoot = directory
+                .appending(path: storeURL.lastPathComponent, directoryHint: .isDirectory)
+        } else {
+            self.backupRoot = storeURL
+                .deletingLastPathComponent()
+                .appending(path: ".strata-backups", directoryHint: .isDirectory)
+        }
     }
 
     /// Create a backup and return its directory URL, or `nil` if the store
@@ -84,21 +92,35 @@ package struct BackupManager {
         }
     }
 
-    /// Best-effort: remove backups older than `daysToKeep` days.
-    /// Called after a successful migration to bound disk usage.
-    package func pruneOlderThan(daysToKeep: Int) {
+    /// Best-effort: apply the policy's retention to the backups in
+    /// ``backupRoot``. Called after a successful migration to bound disk
+    /// usage. Only folders named `backup-*` are touched.
+    package func prune() {
         guard let entries = try? FileManager.default.contentsOfDirectory(
             at: backupRoot, includingPropertiesForKeys: [.creationDateKey]
         ) else { return }
-        let cutoff = Date().addingTimeInterval(-Double(daysToKeep) * 86_400)
-        for entry in entries {
-            // Creation date is stable — backup dirs are written once and never
-            // modified in place, so modification date can drift on APFS.
-            let values = try? entry.resourceValues(forKeys: [.creationDateKey])
-            if let created = values?.creationDate, created < cutoff {
-                StrataLog.safety.notice("Pruning backup: \(entry.lastPathComponent, privacy: .public) (age: \(Int(-created.timeIntervalSinceNow / 86_400), privacy: .public) days)")
-                try? FileManager.default.removeItem(at: entry)
-            }
+
+        // Creation date is stable — backup dirs are written once and never
+        // modified in place, so modification date can drift on APFS.
+        var backups: [(url: URL, created: Date)] = entries.compactMap { entry in
+            guard entry.lastPathComponent.hasPrefix("backup-"),
+                  let created = (try? entry.resourceValues(forKeys: [.creationDateKey]))?.creationDate
+            else { return nil }
+            return (entry, created)
+        }
+        backups.sort { $0.created > $1.created }   // newest first
+
+        let cutoff = Date().addingTimeInterval(-Double(max(0, policy.retentionDays)) * 86_400)
+        var doomed = backups.filter { $0.created < cutoff }
+        var kept = backups.filter { $0.created >= cutoff }
+        if let limit = policy.maxBackups, kept.count > max(1, limit) {
+            doomed.append(contentsOf: kept[max(1, limit)...])
+            kept = Array(kept[..<max(1, limit)])
+        }
+
+        for backup in doomed {
+            StrataLog.safety.notice("Pruning backup: \(backup.url.lastPathComponent, privacy: .public) (age: \(Int(-backup.created.timeIntervalSinceNow / 86_400), privacy: .public) days)")
+            try? FileManager.default.removeItem(at: backup.url)
         }
     }
 

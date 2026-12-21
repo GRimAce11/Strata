@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **`BackupPolicy`**: `SafeModelContainer.make(... backupPolicy:)` sets how long
+  backups are kept (`retentionDays`, default 7), how many (`maxBackups`,
+  default no limit) and where they go (`directory`, default `.strata-backups/`
+  next to the store). Defaults match the previous behaviour. Only folders named
+  `backup-*` are pruned. `BackupManager.pruneOlderThan(daysToKeep:)` is
+  replaced by `prune()` (internal API).
+
 ## [0.6.1] — 2026-12-21
 
 ### Fixed
