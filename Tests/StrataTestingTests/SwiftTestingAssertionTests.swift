@@ -8,7 +8,12 @@ import PostsDemo
 
 /// The Swift Testing counterparts of the XCTest assertions: one test that
 /// passes and one that records an expected issue (`withKnownIssue`) for each.
-@Suite final class SwiftTestingAssertionTests: MigrationTestCase {
+///
+/// The suite is serialized: Swift Testing runs tests in parallel by default,
+/// and two containers migrating V1 and V2 of the same `Post` entity at once
+/// crash SwiftData ("Cannot find authorName because it is not known to this
+/// model type"). XCTest runs these cases one at a time.
+@Suite(.serialized) final class SwiftTestingAssertionTests: MigrationTestCase {
 
     private final class ViewModel {
         var postCount = 3
