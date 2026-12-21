@@ -126,31 +126,83 @@ struct Drift: AsyncParsableCommand {
         commandName: "drift",
         abstract: "Report drift between a declared schema and an on-disk store.",
         discussion: """
-            Reads the on-disk store schema and prints the tables and columns found.
-            To compare against a declared Swift schema, call
-            StoreIntrospector.detectDrift(declared:at:) from your tool or test target.
+            With --schema, compares the store with a schema file exported from Swift:
+
+                try SchemaSnapshot(MySchemaV4.self).write(to: schemaFileURL)
+                strata drift --schema schema-v4.json MyApp.store
+
+            Exit status: 0 when the store matches, 1 when it has drifted, 2 when the
+            schema file or the store can't be read. Only table names and attribute
+            column names are compared, not column types or relationships.
+
+            Without --schema, prints the tables and columns found in the store.
             """
     )
+
+    enum OutputFormat: String, ExpressibleByArgument, CaseIterable {
+        case text, json
+    }
 
     @Argument(help: "Path to the .store file to check.")
     var storeURL: String
 
+    @Option(name: .long, help: "A schema file written by SchemaSnapshot.write(to:). Compares the store with it.")
+    var schema: String?
+
+    @Option(name: .long, help: "Output format with --schema: text or json.")
+    var format: OutputFormat = .text
+
+    func validate() throws {
+        if schema == nil, format != .text {
+            throw ValidationError("--format only applies together with --schema.")
+        }
+    }
+
     func run() async throws {
-        let url = URL(fileURLWithPath: storeURL)
-        let schema: RuntimeSchema
+        if let schema {
+            try checkAgainstSchemaFile(schema)
+            return
+        }
+        try printOnDiskTables()
+    }
+
+    /// `strata drift --schema`: exit 0 clean, 1 drift, 2 unreadable input.
+    private func checkAgainstSchemaFile(_ schemaPath: String) throws {
+        let report: DriftReport
         do {
-            schema = try StoreIntrospector.actualSchema(at: url)
+            let snapshot = try SchemaSnapshot(contentsOf: URL(fileURLWithPath: schemaPath))
+            report = try StoreIntrospector.driftReport(
+                snapshot: snapshot, at: URL(fileURLWithPath: storeURL)
+            )
+        } catch {
+            FileHandle.standardError.write(Data("strata drift: \(error)\n".utf8))
+            throw ExitCode(2)
+        }
+
+        switch format {
+        case .text: print(report.text())
+        case .json: print(try report.json())
+        }
+        if !report.isClean { throw ExitCode(report.exitCode) }
+    }
+
+    /// `strata drift` without `--schema`: the raw tables and columns.
+    private func printOnDiskTables() throws {
+        let url = URL(fileURLWithPath: storeURL)
+        let onDisk: RuntimeSchema
+        do {
+            onDisk = try StoreIntrospector.actualSchema(at: url)
         } catch {
             FileHandle.standardError.write(Data("strata drift: \(error)\n".utf8))
             throw ExitCode(1)
         }
 
         print("Store: \(url.lastPathComponent)")
-        if let uuid = schema.metadataVersion {
+        if let uuid = onDisk.metadataVersion {
             print("UUID:  \(uuid)")
         }
 
-        let userTables = schema.tables.filter {
+        let userTables = onDisk.tables.filter {
             $0.name.hasPrefix("Z") && !$0.name.hasPrefix("Z_")
         }
         print("\nOn-disk tables (\(userTables.count)):")
@@ -162,8 +214,9 @@ struct Drift: AsyncParsableCommand {
             }
         }
 
-        print("\nNote: to detect drift against a declared schema, call")
-        print("      StoreIntrospector.detectDrift(declared:at:) from your Swift code.")
+        print("\nNote: to compare against a declared schema, export it with")
+        print("      SchemaSnapshot(MySchema.self).write(to:) and run")
+        print("      strata drift --schema <file.json> \(url.lastPathComponent)")
     }
 }
 

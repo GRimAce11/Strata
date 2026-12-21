@@ -636,12 +636,46 @@ destructive false positives; in Strata renames are always user-declared with
 # Report tables and columns in an on-disk store
 strata inspect MyApp.store
 
-# Schema drift between declared and on-disk
+# Raw tables and columns of a store
 strata drift MyApp.store
+
+# Schema drift between a declared schema (exported to JSON) and a store
+strata drift --schema schema-v4.json MyApp.store
+strata drift --schema schema-v4.json --format json MyApp.store
 
 # Structural diff between two store files
 strata store-diff OldApp.store NewApp.store
 ```
+
+#### `strata drift --schema`
+
+The CLI can't load your `@Model` types, so describe the schema in a file. Export
+it from Swift, for example in a test or a build step:
+
+```swift
+import StrataInspect
+
+try SchemaSnapshot(SchemaV4.self).write(to: URL(filePath: "schema-v4.json"))
+```
+
+The file is sorted, pretty-printed JSON (entities, attributes, relationships), so
+changes show up in a diff, and it carries a `formatVersion`; a file from a newer
+Strata is refused. Then:
+
+```bash
+strata drift --schema schema-v4.json MyApp.store
+```
+
+| Exit status | Meaning |
+|---|---|
+| `0` | The store matches the schema. |
+| `1` | Drift: a declared table or attribute column is missing, or the store has a table the schema doesn't declare. |
+| `2` | The schema file or the store couldn't be read. |
+
+`--format json` prints `store`, `schema`, `clean` and `drift` for scripts. The
+check compares table names and attribute column names only: a column whose type
+changed, or a relationship, is not reported. From Swift, use
+`StoreIntrospector.detectDrift(snapshot:at:)` or `detectDrift(declared:at:)`.
 
 ## Architecture
 
@@ -750,10 +784,11 @@ attribute type it throws a clear error instead of recording a guess.
 `expectMigrationSnapshot` and `expectObservableState`, which report through
 `Issue.record`. `fixture`, `migrate` and the other helpers work in both.
 
-**`strata drift` requires a compiled schema.** The CLI can print the raw on-disk
-schema but comparing it against a declared `VersionedSchema` requires calling
-`StoreIntrospector.detectDrift(declared:at:)` from Swift — the CLI has no way
-to load your `@Model` types at runtime.
+**`strata drift` needs an exported schema file.** The CLI can't load your
+`@Model` types, so to compare a store with a declared schema, export it first
+with `SchemaSnapshot(MySchema.self).write(to:)` and pass it with `--schema`. The
+comparison covers table and attribute column names only, not column types or
+relationships.
 
 ## Roadmap
 
@@ -770,8 +805,6 @@ Items marked **good first issue** are self-contained; see
       tests yet. *(good first issue)*
 
 **Tooling and docs**
-- [ ] [#10](https://github.com/GRimAce11/Strata/issues/10) **`strata drift` against declared schemas** — load a compiled schema
-      module (or a JSON export of it) so the CLI can compare without Swift code.
 - [x] [#11](https://github.com/GRimAce11/Strata/issues/11) **CI on current GitHub Actions** — `actions/checkout` and
       `actions/cache` still run on the deprecated Node.js 20. *(good first issue)*
 - [x] [#12](https://github.com/GRimAce11/Strata/issues/12) **A visual for the README** — a GIF of `strata inspect`, or a diagram of
@@ -794,6 +827,7 @@ Items marked **good first issue** are self-contained; see
 - [x] Model changes without a version bump take the backed-up path (#1)
 - [x] Configurable backup retention and location via `BackupPolicy` (#3)
 - [x] `DeleteWhere` with `#Predicate`, filtered in SQLite (#4)
+- [x] `strata drift --schema` against an exported `SchemaSnapshot` JSON file (#10)
 - [x] Progress reporting: `progress:` handler on `SafeModelContainer.make` (#6)
 - [x] Bounded-memory `Rename` and `Transform` via `spillingAfter:` (#5)
 - [x] Swift Testing variants `expectMigrationSnapshot` and `expectObservableState` (#7)

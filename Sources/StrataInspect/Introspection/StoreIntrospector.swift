@@ -65,8 +65,17 @@ public enum StoreIntrospector {
         declared: any VersionedSchema.Type,
         at url: URL
     ) throws -> [String] {
+        try detectDrift(snapshot: SchemaSnapshot(declared), at: url)
+    }
+
+    /// Compare a ``SchemaSnapshot`` (usually loaded from a JSON file) against
+    /// the actual on-disk store, the same way ``detectDrift(declared:at:)``
+    /// compares a declared schema.
+    public static func detectDrift(
+        snapshot: SchemaSnapshot,
+        at url: URL
+    ) throws -> [String] {
         let actual = try actualSchema(at: url)
-        let schema = Schema(versionedSchema: declared)
         var reasons: [String] = []
 
         // SwiftData entity tables are named Z + ENTITY_UPPERCASE (no underscore).
@@ -79,7 +88,7 @@ public enum StoreIntrospector {
         let actualTableNames = Set(userTables.map(\.name))
 
         let entityByTable = Dictionary(
-            uniqueKeysWithValues: schema.entities.map { ("Z" + $0.name.uppercased(), $0) }
+            uniqueKeysWithValues: snapshot.entities.map { ("Z" + $0.name.uppercased(), $0) }
         )
         let expectedTableNames = Set(entityByTable.keys)
 
@@ -93,18 +102,28 @@ public enum StoreIntrospector {
 
         // Column-level drift: verify each declared attribute has a column.
         let systemColumns: Set<String> = ["Z_PK", "Z_ENT", "Z_OPT"]
-        for (tableName, entity) in entityByTable {
+        for (tableName, entity) in entityByTable.sorted(by: { $0.key < $1.key }) {
             guard let table = actual.tables.first(where: { $0.name == tableName }) else { continue }
             let actualCols = Set(table.columns.map(\.name)).subtracting(systemColumns)
-            for attrName in entity.attributesByName.keys.sorted() {
-                let expectedCol = "Z" + attrName.uppercased()
+            for attribute in entity.attributes {
+                let expectedCol = "Z" + attribute.name.uppercased()
                 if !actualCols.contains(expectedCol) {
-                    reasons.append("'\(tableName)': column '\(expectedCol)' missing for attribute '\(attrName)'")
+                    reasons.append("'\(tableName)': column '\(expectedCol)' missing for attribute '\(attribute.name)'")
                 }
             }
         }
 
         return reasons
+    }
+
+    /// Compare a ``SchemaSnapshot`` against the store at `url` and package the
+    /// result for printing.
+    public static func driftReport(snapshot: SchemaSnapshot, at url: URL) throws -> DriftReport {
+        DriftReport(
+            store: url.lastPathComponent,
+            schema: "\(snapshot.name) (\(snapshot.versionIdentifier))",
+            reasons: try detectDrift(snapshot: snapshot, at: url)
+        )
     }
 
     /// Placeholder preserved for source compatibility. No longer thrown

@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **`strata drift --schema <file.json> <store>`** compares a store with a schema
+  exported from Swift, so the CLI no longer needs your `@Model` types. Export
+  with the new `SchemaSnapshot(MySchema.self).write(to:)`: sorted JSON of
+  entities, attributes and relationships, with a `formatVersion`. Exit status is
+  `0` when the store matches, `1` on drift and `2` when the file or store can't
+  be read; `--format json` prints `store`, `schema`, `clean` and `drift`. New
+  `StoreIntrospector.detectDrift(snapshot:at:)` and `driftReport(snapshot:at:)`.
+  The check still compares table and attribute column names only.
+
+### Changed
+
+- `strata drift` without `--schema` is unchanged, except its closing note now
+  explains the export.
+- `StoreIntrospector.detectDrift(declared:at:)` now reports column drift in
+  table-name order (it was unordered). The reasons themselves are the same.
+
 ## [0.11.0] — 2026-12-21
 
 ### Added
