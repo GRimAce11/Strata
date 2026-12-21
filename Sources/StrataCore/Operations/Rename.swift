@@ -138,6 +138,7 @@ public struct Rename<
         var captured: [String: Value] = [:]
         let spillStore = spill.map { SpillStore(threshold: $0.threshold) }
         var capturedCount = 0
+        let total = stash.isReportingProgress ? try? context.fetchCount(FetchDescriptor<From>()) : nil
         var offset = 0
         while true {
             var descriptor = FetchDescriptor<From>()
@@ -155,6 +156,7 @@ public struct Rename<
                 }
             }
             offset += batch.count
+            stash.reportProgress(rowsProcessed: offset, rowsTotal: total)
             if batch.count < batchSize { break }
         }
         if let spillStore {
@@ -190,6 +192,7 @@ public struct Rename<
         // Batch the destination fetch to avoid loading the full entity graph
         // at once. Saves between batches keep the dirty-object pool bounded.
         var restored = 0
+        let total = stash.isReportingProgress ? try? context.fetchCount(FetchDescriptor<To>()) : nil
         var offset = 0
         while true {
             var descriptor = FetchDescriptor<To>()
@@ -205,6 +208,7 @@ public struct Rename<
             }
             if context.hasChanges { try context.save() }
             offset += batch.count
+            stash.reportProgress(rowsProcessed: offset, rowsTotal: total)
             if batch.count < batchSize { break }
         }
 

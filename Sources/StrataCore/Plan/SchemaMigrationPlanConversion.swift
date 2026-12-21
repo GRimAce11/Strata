@@ -23,8 +23,12 @@ import SwiftData
 package enum SchemaMigrationPlanFactory {
 
     /// Build the SwiftData-native `MigrationStage` array for `plan`.
-    package static func stages(for plan: MigrationPlan) -> [MigrationStage] {
-        plan.stages.map { stage -> MigrationStage in
+    package static func stages(
+        for plan: MigrationPlan,
+        progress: MigrationProgressHandler? = nil
+    ) -> [MigrationStage] {
+        let stageCount = plan.stages.count
+        return plan.stages.enumerated().map { index, stage -> MigrationStage in
             switch stage.kind {
             case .lightweight:
                 return .lightweight(
@@ -34,24 +38,33 @@ package enum SchemaMigrationPlanFactory {
 
             case .custom:
                 let operations = stage.operations
-                let stash = MigrationStash()
                 let stageLabel = stage.label
+                let stash = MigrationStash(progress: progress.map {
+                    MigrationProgressSink(
+                        stageIndex: index, stageCount: stageCount, stage: stageLabel, handler: $0
+                    )
+                })
 
                 return .custom(
                     fromVersion: stage.fromSchema,
                     toVersion: stage.toSchema,
                     willMigrate: { context in
                         StrataLog.stage.notice("willMigrate \(stageLabel, privacy: .public)")
+                        stash.stageStarted()
                         for op in operations where op.phase < .assertions {
                             StrataLog.operation.debug("[will] \(op.description, privacy: .public)")
-                            try op.willMigrate(context, stash: stash)
+                            try stash.reporting(operation: op.description, phase: .willMigrate) {
+                                try op.willMigrate(context, stash: stash)
+                            }
                         }
                     },
                     didMigrate: { context in
                         StrataLog.stage.notice("didMigrate \(stageLabel, privacy: .public)")
                         for op in operations where op.phase < .assertions {
                             StrataLog.operation.debug("[did]  \(op.description, privacy: .public)")
-                            try op.didMigrate(context, stash: stash)
+                            try stash.reporting(operation: op.description, phase: .didMigrate) {
+                                try op.didMigrate(context, stash: stash)
+                            }
                         }
                         // Persist the body-phase writes so that
                         // assertions and downstream stages see them.
@@ -64,8 +77,11 @@ package enum SchemaMigrationPlanFactory {
                         }
                         for op in operations where op.phase >= .assertions {
                             StrataLog.operation.debug("[did]  \(op.description, privacy: .public)")
-                            try op.didMigrate(context, stash: stash)
+                            try stash.reporting(operation: op.description, phase: .didMigrate) {
+                                try op.didMigrate(context, stash: stash)
+                            }
                         }
+                        stash.stageFinished()
                         stash.reset()
                     }
                 )

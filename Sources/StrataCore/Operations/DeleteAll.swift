@@ -26,6 +26,7 @@ public struct DeleteAll<Model: PersistentModel>: MigrationOperation {
         // Fetch without offset: after each save the deleted rows are gone,
         // so the next fetch at offset 0 returns the next page of survivors.
         var removed = 0
+        let total = stash.isReportingProgress ? try? context.fetchCount(FetchDescriptor<Model>()) : nil
         while true {
             var descriptor = FetchDescriptor<Model>()
             descriptor.fetchLimit = batchSize
@@ -34,6 +35,7 @@ public struct DeleteAll<Model: PersistentModel>: MigrationOperation {
             for object in batch { context.delete(object) }
             try context.save()
             removed += batch.count
+            stash.reportProgress(rowsProcessed: removed, rowsTotal: total)
         }
         StrataLog.operation.debug(
             "DeleteAll removed \(removed, privacy: .public) row(s) of \(String(describing: Model.self), privacy: .public)"
@@ -104,16 +106,23 @@ public struct DeleteWhere<Model: PersistentModel>: MigrationOperation {
 
     public func didMigrate(_ context: ModelContext, stash: MigrationStash) throws {
         if let storePredicate {
-            try deleteMatching(storePredicate, in: context)
+            try deleteMatching(storePredicate, in: context, stash: stash)
         } else {
-            try deleteByScanning(in: context)
+            try deleteByScanning(in: context, stash: stash)
         }
     }
 
-    private func deleteMatching(_ predicate: Predicate<Model>, in context: ModelContext) throws {
+    private func deleteMatching(
+        _ predicate: Predicate<Model>,
+        in context: ModelContext,
+        stash: MigrationStash
+    ) throws {
         // After each save the deleted rows no longer match, so every fetch
         // starts again at offset 0 and returns the next batch of matches.
         var removed = 0
+        let total = stash.isReportingProgress
+            ? try? context.fetchCount(FetchDescriptor<Model>(predicate: predicate))
+            : nil
         while true {
             var descriptor = FetchDescriptor<Model>(predicate: predicate)
             descriptor.fetchLimit = batchSize
@@ -122,13 +131,14 @@ public struct DeleteWhere<Model: PersistentModel>: MigrationOperation {
             for object in batch { context.delete(object) }
             try context.save()
             removed += batch.count
+            stash.reportProgress(rowsProcessed: removed, rowsTotal: total)
         }
         StrataLog.operation.debug(
             "DeleteWhere (predicate) removed \(removed, privacy: .public) row(s) of \(String(describing: Model.self), privacy: .public)"
         )
     }
 
-    private func deleteByScanning(in context: ModelContext) throws {
+    private func deleteByScanning(in context: ModelContext, stash: MigrationStash) throws {
         // Scan everything first, then delete. Deleting during the scan would
         // shift the offset pages: fetches include unsaved changes by default,
         // so deleted rows drop out of later pages and the rows that move up
@@ -136,6 +146,7 @@ public struct DeleteWhere<Model: PersistentModel>: MigrationOperation {
         // Peak memory is O(matching rows) — documented above.
         var matches: [Model] = []
         var total = 0
+        let expected = stash.isReportingProgress ? try? context.fetchCount(FetchDescriptor<Model>()) : nil
         var offset = 0
         while true {
             var descriptor = FetchDescriptor<Model>()
@@ -146,6 +157,8 @@ public struct DeleteWhere<Model: PersistentModel>: MigrationOperation {
             total += batch.count
             matches.append(contentsOf: batch.lazy.filter(predicate))
             offset += batch.count
+            // Rows scanned, not rows deleted: deletion happens after the scan.
+            stash.reportProgress(rowsProcessed: offset, rowsTotal: expected)
             if batch.count < batchSize { break }
         }
         for object in matches { context.delete(object) }

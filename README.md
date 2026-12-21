@@ -399,6 +399,63 @@ struct RootView: View {
 }
 ```
 
+### Progress reporting
+
+Pass a `progress:` handler to `make` to show a progress view while a long
+migration runs. It receives a `MigrationProgress` event when each custom stage
+and operation starts and finishes, and one per batch of rows from `Rename`,
+`Transform`, `Backfill`, `DeleteAll` and `DeleteWhere` (custom operations call
+`stash.reportProgress(rowsProcessed:rowsTotal:)`):
+
+```swift
+// MigrationProgress: kind, stageIndex/stageCount, stage, operation, phase,
+// rowsProcessed, rowsTotal, fractionCompleted
+let container = try await SafeModelContainer.make(
+    for: schema, plan: plan, storeURL: storeURL,
+    progress: { event in print(event.operation ?? event.stage, event.rowsProcessed) }
+)
+```
+
+The handler runs synchronously on the thread SwiftData migrates on, **not the
+main actor**, and the migration waits for it, so keep it quick. To drive SwiftUI
+and keep events in order, forward them into an `AsyncStream` and read it on the
+main actor:
+
+```swift
+@MainActor @Observable
+final class MigrationModel {
+    var fraction: Double?
+    var message = "Updating your data…"
+}
+
+// In your App or root view:
+func openStore(model: MigrationModel) async throws -> ModelContainer {
+    let (events, continuation) = AsyncStream.makeStream(of: MigrationProgress.self)
+    let reader = Task { @MainActor in
+        for await event in events {
+            model.fraction = event.fractionCompleted
+            if let operation = event.operation { model.message = operation }
+        }
+    }
+    defer { continuation.finish() }
+
+    let container = try await SafeModelContainer.make(
+        for: schema, plan: plan, storeURL: storeURL,
+        progress: { continuation.yield($0) }
+    )
+    continuation.finish()
+    await reader.value
+    return container
+}
+
+// A view: ProgressView(model.message, value: model.fraction)
+```
+
+Only custom stages report: lightweight stages have no hooks, so a plan made
+only of lightweight stages, or a store that is already current, produces no
+events. Backup, validation and rollback have no row counts either. With no
+`progress:` handler, nothing is counted or reported.
+
 ### Dry run
 
 Test whether a migration will succeed against the current user's real store
@@ -708,10 +765,6 @@ so we can agree on the approach (see [CONTRIBUTING.md](CONTRIBUTING.md)).
 Items marked **good first issue** are self-contained; see
 [all good first issues](https://github.com/GRimAce11/Strata/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22).
 
-**Operations**
-- [ ] [#6](https://github.com/GRimAce11/Strata/issues/6) **Progress reporting** for long migrations (rows processed per
-      operation), so apps can show a progress view.
-
 **Testing**
 - [x] [#9](https://github.com/GRimAce11/Strata/issues/9) **More operation tests** — `Transform` and `DeleteAll` have no dedicated
       tests yet. *(good first issue)*
@@ -741,6 +794,7 @@ Items marked **good first issue** are self-contained; see
 - [x] Model changes without a version bump take the backed-up path (#1)
 - [x] Configurable backup retention and location via `BackupPolicy` (#3)
 - [x] `DeleteWhere` with `#Predicate`, filtered in SQLite (#4)
+- [x] Progress reporting: `progress:` handler on `SafeModelContainer.make` (#6)
 - [x] Bounded-memory `Rename` and `Transform` via `spillingAfter:` (#5)
 - [x] Swift Testing variants `expectMigrationSnapshot` and `expectObservableState` (#7)
 - [x] Snapshot assertions fall back to the store's SQLite tables if SwiftData's metadata can't be read (#8)

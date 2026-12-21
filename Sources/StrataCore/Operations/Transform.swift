@@ -87,6 +87,7 @@ public struct Transform<
     public func willMigrate(_ context: ModelContext, stash: MigrationStash) throws {
         var snapshots: [Snapshot] = []
         let spillStore = spill.map { SpillStore(threshold: $0.threshold) }
+        let total = stash.isReportingProgress ? try? context.fetchCount(FetchDescriptor<From>()) : nil
         var offset = 0
         while true {
             var descriptor = FetchDescriptor<From>()
@@ -103,6 +104,7 @@ public struct Transform<
                 }
             }
             offset += batch.count
+            stash.reportProgress(rowsProcessed: offset, rowsTotal: total)
             if batch.count < batchSize { break }
         }
         let capturedCount: Int
@@ -116,6 +118,13 @@ public struct Transform<
         StrataLog.operation.debug(
             "Transform captured \(capturedCount, privacy: .public) snapshot(s) for \(self.description, privacy: .public)"
         )
+    }
+
+    /// One progress report per `batchSize` snapshots built, and one at the end.
+    private func reportBuilt(_ built: Int, of total: Int, to stash: MigrationStash) {
+        if built % batchSize == 0 || built == total {
+            stash.reportProgress(rowsProcessed: built, rowsTotal: total)
+        }
     }
 
     public func didMigrate(_ context: ModelContext, stash: MigrationStash) throws {
@@ -145,11 +154,13 @@ public struct Transform<
                 try build(context, try spill.decode(data))
                 // Keep the pool of unsaved destination objects bounded too.
                 if (index + 1) % batchSize == 0, context.hasChanges { try context.save() }
+                reportBuilt(index + 1, of: builtFrom, to: stash)
             }
         } else if let snapshots = inMemory {
             builtFrom = snapshots.count
-            for snapshot in snapshots {
+            for (index, snapshot) in snapshots.enumerated() {
                 try build(context, snapshot)
+                reportBuilt(index + 1, of: builtFrom, to: stash)
             }
         } else {
             builtFrom = 0

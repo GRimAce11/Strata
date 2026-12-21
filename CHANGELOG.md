@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Progress reporting.** `SafeModelContainer.make` takes an optional
+  `progress:` handler that receives `MigrationProgress` events: stage and
+  operation start/finish, and one `rowsProcessed` event per batch from
+  `Rename`, `Transform`, `Backfill`, `DeleteAll` and `DeleteWhere`, with the row
+  total when it is known. Custom operations report with
+  `MigrationStash.reportProgress(rowsProcessed:rowsTotal:)`. The handler is
+  called on SwiftData's migration thread, not the main actor. Lightweight stages
+  report nothing, and with no handler nothing is counted. No existing signature
+  changed: `progress:` is a new trailing parameter that defaults to `nil`.
+
 ## [0.10.0] — 2026-12-21
 
 ### Added

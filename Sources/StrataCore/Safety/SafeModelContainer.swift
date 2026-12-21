@@ -68,6 +68,11 @@ public enum SafeModelContainer {
     ///     straight through to SwiftData (e.g. for sharing). The primary
     ///     configuration is built from `schema`, `storeURL`, and
     ///     `cloudKitDatabase`.
+    ///   - progress: Called with ``MigrationProgress`` events while custom
+    ///     stages run. It runs on the thread SwiftData migrates on, not the
+    ///     main actor, and the migration waits for it, so keep it quick and
+    ///     hop to the main actor to update UI. `nil` (the default) reports
+    ///     nothing and costs nothing.
     @discardableResult
     public static func make(
         for schema: Schema,
@@ -76,7 +81,8 @@ public enum SafeModelContainer {
         safety: Safety = .backupAndRollback,
         backupPolicy: BackupPolicy = .default,
         cloudKitDatabase: ModelConfiguration.CloudKitDatabase? = nil,
-        configurations: [ModelConfiguration] = []
+        configurations: [ModelConfiguration] = [],
+        progress: MigrationProgressHandler? = nil
     ) async throws -> ModelContainer {
 
         let startedAt = Date()
@@ -134,7 +140,7 @@ public enum SafeModelContainer {
             // the actor (Swift 6.0/6.1 reject sending a captured one).
             try await MigrationRuntime.shared.perform(
                 schemas: plan.schemas,
-                stages: SchemaMigrationPlanFactory.stages(for: plan),
+                stages: SchemaMigrationPlanFactory.stages(for: plan, progress: progress),
                 _MigrationWorkBox {
                     try ModelContainer(
                         for: schema,

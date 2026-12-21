@@ -66,6 +66,7 @@ public struct Backfill<Model: PersistentModel, Value: Sendable>: MigrationOperat
     public func didMigrate(_ context: ModelContext, stash: MigrationStash) throws {
         var written = 0
         var total = 0
+        let expected = stash.isReportingProgress ? try? context.fetchCount(FetchDescriptor<Model>()) : nil
         var offset = 0
         while true {
             var descriptor = FetchDescriptor<Model>()
@@ -85,6 +86,7 @@ public struct Backfill<Model: PersistentModel, Value: Sendable>: MigrationOperat
             // after all body ops complete; that second save is a safe no-op.
             if context.hasChanges { try context.save() }
             offset += batch.count
+            stash.reportProgress(rowsProcessed: offset, rowsTotal: expected)
             if batch.count < batchSize { break }
         }
         StrataLog.operation.debug(
