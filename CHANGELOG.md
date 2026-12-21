@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.12.0] — 2026-12-21
+
 ### Added
 
 - **`strata drift --schema <file.json> <store>`** compares a store with a schema
@@ -484,7 +486,8 @@ introspection has a stable protocol seam but is not yet implemented).
 - CloudKit-synced stores are not yet supported.
 - `StoreIntrospector`'s SQLite backend is not yet implemented.
 
-[Unreleased]: https://github.com/GRimAce11/Strata/compare/0.11.0...HEAD
+[Unreleased]: https://github.com/GRimAce11/Strata/compare/0.12.0...HEAD
+[0.12.0]: https://github.com/GRimAce11/Strata/compare/0.11.0...0.12.0
 [0.11.0]: https://github.com/GRimAce11/Strata/compare/0.10.0...0.11.0
 [0.10.0]: https://github.com/GRimAce11/Strata/compare/0.9.0...0.10.0
 [0.9.0]: https://github.com/GRimAce11/Strata/compare/0.8.0...0.9.0
