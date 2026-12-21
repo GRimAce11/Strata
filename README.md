@@ -658,10 +658,23 @@ temporary folder and reads its hashes (a few milliseconds). If the hashes can't
 be read on either side, the `versionIdentifier` alone decides. CloudKit stores
 use the identifier only.
 
-**`Rename` and `Transform` hold captured values in memory.** Source values
-must survive from `willMigrate` to `didMigrate`, so both keep everything they
-capture in memory until the stage ends: memory grows with the number of rows.
-Fetching is batched, but the captured values are not.
+**`Rename` and `Transform` hold captured values in memory by default.**
+Source values must survive from `willMigrate` to `didMigrate`, so both keep
+everything they capture in memory until the stage ends: memory grows with the
+number of rows. Fetching is batched, but the captured values are not. For large
+stores, use the `Codable` overloads with `spillingAfter:`: past that many
+entries the rest go to a temporary SQLite file (JSON-encoded) that is deleted
+when the stage ends.
+
+```swift
+Rename(\PostV2.body, to: \PostV3.content,
+       sourceKey: \PostV2.id, destinationKey: \PostV3.id,
+       spillingAfter: 50_000)
+
+Transform(from: PostV1.self, to: PostV2.self, spillingAfter: 50_000,
+          capture: { /* a Codable snapshot */ },
+          build: { context, snapshot in /* ... */ })
+```
 
 **Pruning runs only after a migration.** Backups are kept for 7 days by
 default (see [Backup policy](#backup-policy) to change that), and the last
@@ -696,9 +709,6 @@ Items marked **good first issue** are self-contained; see
 [all good first issues](https://github.com/GRimAce11/Strata/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22).
 
 **Operations**
-- [ ] [#5](https://github.com/GRimAce11/Strata/issues/5) **Bounded-memory `Rename`.** Spill captured values to disk (or a temp
-      SQLite table) past a threshold, so very large stores don't hold them all
-      in memory.
 - [ ] [#6](https://github.com/GRimAce11/Strata/issues/6) **Progress reporting** for long migrations (rows processed per
       operation), so apps can show a progress view.
 
@@ -731,6 +741,7 @@ Items marked **good first issue** are self-contained; see
 - [x] Model changes without a version bump take the backed-up path (#1)
 - [x] Configurable backup retention and location via `BackupPolicy` (#3)
 - [x] `DeleteWhere` with `#Predicate`, filtered in SQLite (#4)
+- [x] Bounded-memory `Rename` and `Transform` via `spillingAfter:` (#5)
 - [x] Swift Testing variants `expectMigrationSnapshot` and `expectObservableState` (#7)
 - [x] Snapshot assertions fall back to the store's SQLite tables if SwiftData's metadata can't be read (#8)
 - [x] `SafeModelContainer.dryRun` — simulate without touching the real store

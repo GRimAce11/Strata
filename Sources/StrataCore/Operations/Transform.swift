@@ -66,6 +66,10 @@ public struct Transform<
     // UUID-based stash key: collision-free, no _kvcKeyPathString dependency.
     private let stashKey = UUID().uuidString
 
+    // Set only by the Codable initializer: spill snapshots to a temporary
+    // file past a threshold instead of holding them all in memory.
+    private var spill: SpillCoding<Snapshot>?
+
     public init(
         from: From.Type,
         to: To.Type,
@@ -82,6 +86,7 @@ public struct Transform<
 
     public func willMigrate(_ context: ModelContext, stash: MigrationStash) throws {
         var snapshots: [Snapshot] = []
+        let spillStore = spill.map { SpillStore(threshold: $0.threshold) }
         var offset = 0
         while true {
             var descriptor = FetchDescriptor<From>()
@@ -90,19 +95,34 @@ public struct Transform<
             let batch = try context.fetch(descriptor)
             guard !batch.isEmpty else { break }
             for source in batch {
-                snapshots.append(try capture(source))
+                let snapshot = try capture(source)
+                if let spill, let spillStore {
+                    try spillStore.append(try spill.encode(snapshot))
+                } else {
+                    snapshots.append(snapshot)
+                }
             }
             offset += batch.count
             if batch.count < batchSize { break }
         }
-        stash.set(stashKey, snapshots)
+        let capturedCount: Int
+        if let spillStore {
+            capturedCount = spillStore.appendedCount
+            stash.set(stashKey, spillStore)
+        } else {
+            capturedCount = snapshots.count
+            stash.set(stashKey, snapshots)
+        }
         StrataLog.operation.debug(
-            "Transform captured \(snapshots.count, privacy: .public) snapshot(s) for \(self.description, privacy: .public)"
+            "Transform captured \(capturedCount, privacy: .public) snapshot(s) for \(self.description, privacy: .public)"
         )
     }
 
     public func didMigrate(_ context: ModelContext, stash: MigrationStash) throws {
-        guard let snapshots: [Snapshot] = stash.get(stashKey) else { return }
+        // Nothing captured for this operation: leave the carried rows alone.
+        let spilled: SpillStore? = spill == nil ? nil : stash.get(stashKey)
+        let inMemory: [Snapshot]? = spill == nil ? stash.get(stashKey) : nil
+        guard spilled != nil || inMemory != nil else { return }
 
         if replaceCarried {
             // Batch the deletion to avoid loading the full entity graph at once.
@@ -117,11 +137,55 @@ public struct Transform<
             }
         }
 
-        for snapshot in snapshots {
-            try build(context, snapshot)
+        let builtFrom: Int
+        if let spill, let store = spilled {
+            builtFrom = store.appendedCount
+            for index in 0..<builtFrom {
+                guard let data = try store.element(at: index) else { continue }
+                try build(context, try spill.decode(data))
+                // Keep the pool of unsaved destination objects bounded too.
+                if (index + 1) % batchSize == 0, context.hasChanges { try context.save() }
+            }
+        } else if let snapshots = inMemory {
+            builtFrom = snapshots.count
+            for snapshot in snapshots {
+                try build(context, snapshot)
+            }
+        } else {
+            builtFrom = 0
         }
         StrataLog.operation.debug(
-            "Transform built \(snapshots.count, privacy: .public) entit(y/ies) for \(self.description, privacy: .public)"
+            "Transform built from \(builtFrom, privacy: .public) snapshot(s) for \(self.description, privacy: .public)"
         )
+    }
+}
+
+// MARK: - Bounded-memory capture
+
+extension Transform where Snapshot: Codable {
+
+    /// Like ``init(from:to:replaceCarried:capture:build:)``, but keeps memory
+    /// bounded on large stores.
+    ///
+    /// Captured snapshots stay in memory until there are `spillingAfter` of
+    /// them; past that they are written to a temporary SQLite file
+    /// (JSON-encoded) and read back, in order, in `didMigrate`. The file is
+    /// deleted when the stage ends. `build` runs the same way in both cases,
+    /// but with spilling the context is also saved every `batchSize` snapshots
+    /// so unsaved destination objects stay bounded.
+    ///
+    /// - Parameter spillingAfter: Snapshots held in memory before spilling to
+    ///   disk. 50,000 is a reasonable starting point; use a small number in
+    ///   tests to exercise the on-disk path.
+    public init(
+        from: From.Type,
+        to: To.Type,
+        replaceCarried: Bool = true,
+        spillingAfter threshold: Int,
+        capture: @escaping @Sendable (From) throws -> Snapshot,
+        build: @escaping @Sendable (ModelContext, Snapshot) throws -> Void
+    ) {
+        self.init(from: from, to: to, replaceCarried: replaceCarried, capture: capture, build: build)
+        self.spill = SpillCoding<Snapshot>(threshold: threshold)
     }
 }

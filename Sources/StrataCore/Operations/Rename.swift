@@ -54,6 +54,10 @@ public struct Rename<
     // from stage.operations, so the UUID is stable across both calls.
     private let stashKey = UUID().uuidString
 
+    // Set only by the Codable initializer: spill captured values to a
+    // temporary file past a threshold instead of holding them all in memory.
+    private var spill: SpillCoding<Value>?
+
     // String-keyed extractors — non-@Sendable because KeyPath<_, _> is not
     // Sendable in Swift 6. Safe: called synchronously, never across actor
     // boundaries. @unchecked Sendable on the struct covers this.
@@ -132,6 +136,8 @@ public struct Rename<
 
     public func willMigrate(_ context: ModelContext, stash: MigrationStash) throws {
         var captured: [String: Value] = [:]
+        let spillStore = spill.map { SpillStore(threshold: $0.threshold) }
+        var capturedCount = 0
         var offset = 0
         while true {
             var descriptor = FetchDescriptor<From>()
@@ -140,25 +146,46 @@ public struct Rename<
             let batch = try context.fetch(descriptor)
             guard !batch.isEmpty else { break }
             for object in batch {
-                captured[sourceKeyExtractor(object)] = object[keyPath: fromKeyPath]
+                let key = sourceKeyExtractor(object)
+                let value = object[keyPath: fromKeyPath]
+                if let spill, let spillStore {
+                    try spillStore.set(key, try spill.encode(value))
+                } else {
+                    captured[key] = value
+                }
             }
             offset += batch.count
             if batch.count < batchSize { break }
         }
-        stash.set(stashKey, captured)
+        if let spillStore {
+            capturedCount = spillStore.count
+            stash.set(stashKey, spillStore)
+        } else {
+            capturedCount = captured.count
+            stash.set(stashKey, captured)
+        }
         StrataLog.operation.info(
-            "[Strata] Rename will: captured \(captured.count, privacy: .public) for \(self.description, privacy: .public)"
+            "[Strata] Rename will: captured \(capturedCount, privacy: .public) for \(self.description, privacy: .public)"
         )
     }
 
     public func didMigrate(_ context: ModelContext, stash: MigrationStash) throws {
-        guard let captured: [String: Value] = stash.get(stashKey) else {
-            throw MigrationError.renameStashMissing(
-                model: String(describing: From.self),
-                property: _strataPropertyName(fromKeyPath)
-            )
+        let missing = MigrationError.renameStashMissing(
+            model: String(describing: From.self),
+            property: _strataPropertyName(fromKeyPath)
+        )
+        let lookup: (String) throws -> Value?
+        let capturedCount: Int
+        if let spill {
+            guard let store: SpillStore = stash.get(stashKey) else { throw missing }
+            lookup = { key in try store.get(key).map { try spill.decode($0) } }
+            capturedCount = store.count
+        } else {
+            guard let captured: [String: Value] = stash.get(stashKey) else { throw missing }
+            lookup = { captured[$0] }
+            capturedCount = captured.count
         }
-        guard !captured.isEmpty else { return }
+        guard capturedCount > 0 else { return }
 
         // Batch the destination fetch to avoid loading the full entity graph
         // at once. Saves between batches keep the dirty-object pool bounded.
@@ -171,7 +198,7 @@ public struct Rename<
             let batch = try context.fetch(descriptor)
             guard !batch.isEmpty else { break }
             for dest in batch {
-                if let value = captured[destKeyExtractor(dest)] {
+                if let value = try lookup(destKeyExtractor(dest)) {
                     dest[keyPath: toKeyPath] = value
                     restored += 1
                 }
@@ -182,7 +209,7 @@ public struct Rename<
         }
 
         StrataLog.operation.info(
-            "[Strata] Rename did: restored \(restored, privacy: .public)/\(captured.count, privacy: .public) for \(self.description, privacy: .public)"
+            "[Strata] Rename did: restored \(restored, privacy: .public)/\(capturedCount, privacy: .public) for \(self.description, privacy: .public)"
         )
 
         // Zero restores for a non-empty captured set means the identity mapping
@@ -191,7 +218,7 @@ public struct Rename<
             throw MigrationError.renameDataLoss(
                 model: String(describing: From.self),
                 property: _strataPropertyName(fromKeyPath),
-                captured: captured.count,
+                captured: capturedCount,
                 restored: 0
             )
         }
@@ -200,9 +227,9 @@ public struct Rename<
         // This can happen when a subset of entities has a different class name
         // (e.g. a polymorphic schema). Log a warning but do not throw, since
         // the successfully restored values are correct.
-        if restored < captured.count {
+        if restored < capturedCount {
             StrataLog.operation.warning(
-                "[Strata] Rename partial: \(captured.count - restored, privacy: .public) of \(captured.count, privacy: .public) values had no matching destination for \(self.description, privacy: .public). Use sourceKey:destinationKey: for explicit row identity."
+                "[Strata] Rename partial: \(capturedCount - restored, privacy: .public) of \(capturedCount, privacy: .public) values had no matching destination for \(self.description, privacy: .public). Use sourceKey:destinationKey: for explicit row identity."
             )
         }
     }
@@ -246,5 +273,39 @@ public struct Rename<
             .replacingOccurrences(of: ")", with: "")
             .trimmingCharacters(in: .whitespaces)
         return "\(id.entityName)/\(cleaned)"
+    }
+}
+
+// MARK: - Bounded-memory capture
+
+extension Rename where Value: Codable {
+
+    /// Like ``init(_:to:sourceKey:destinationKey:)``, but keeps memory bounded
+    /// on large stores.
+    ///
+    /// The captured `(key, value)` pairs stay in memory until there are
+    /// `spillingAfter` of them; past that they are written to a temporary
+    /// SQLite file (JSON-encoded) and read back in `didMigrate`. The file is
+    /// deleted when the stage ends. Below the threshold the behaviour is the
+    /// same as the in-memory initializer.
+    ///
+    /// ```swift
+    /// Rename(\PostV2.body, to: \PostV3.content,
+    ///        sourceKey: \PostV2.id, destinationKey: \PostV3.id,
+    ///        spillingAfter: 50_000)
+    /// ```
+    ///
+    /// - Parameter spillingAfter: Entries held in memory before spilling to
+    ///   disk. 50,000 is a reasonable starting point; use a small number in
+    ///   tests to exercise the on-disk path.
+    public init<Key: Hashable & Sendable>(
+        _ fromKeyPath: KeyPath<From, Value>,
+        to toKeyPath: ReferenceWritableKeyPath<To, Value>,
+        sourceKey: KeyPath<From, Key>,
+        destinationKey: KeyPath<To, Key>,
+        spillingAfter threshold: Int
+    ) {
+        self.init(fromKeyPath, to: toKeyPath, sourceKey: sourceKey, destinationKey: destinationKey)
+        self.spill = SpillCoding<Value>(threshold: threshold)
     }
 }

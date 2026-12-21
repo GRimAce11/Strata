@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Bounded-memory `Rename` and `Transform`.** New `Codable` overloads take
+  `spillingAfter:`: once that many values are captured, the rest are written to a
+  temporary SQLite file (JSON-encoded) and read back in `didMigrate`. The file is
+  deleted when the stage ends. The existing initializers are unchanged and still
+  keep everything in memory. With spilling, `Transform` also saves the context
+  every `batchSize` snapshots while building.
+
 ## [0.9.0] — 2026-12-21
 
 ### Added
