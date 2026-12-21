@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.10.0] — 2026-12-21
+
 ### Added
 
 - **Bounded-memory `Rename` and `Transform`.** New `Codable` overloads take
@@ -450,7 +452,8 @@ introspection has a stable protocol seam but is not yet implemented).
 - CloudKit-synced stores are not yet supported.
 - `StoreIntrospector`'s SQLite backend is not yet implemented.
 
-[Unreleased]: https://github.com/GRimAce11/Strata/compare/0.9.0...HEAD
+[Unreleased]: https://github.com/GRimAce11/Strata/compare/0.10.0...HEAD
+[0.10.0]: https://github.com/GRimAce11/Strata/compare/0.9.0...0.10.0
 [0.9.0]: https://github.com/GRimAce11/Strata/compare/0.8.0...0.9.0
 [0.8.0]: https://github.com/GRimAce11/Strata/compare/0.7.0...0.8.0
 [0.7.0]: https://github.com/GRimAce11/Strata/compare/0.6.1...0.7.0
