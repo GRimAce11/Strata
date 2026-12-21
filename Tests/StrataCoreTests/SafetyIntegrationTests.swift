@@ -1,6 +1,7 @@
 import XCTest
 import Darwin
-import SwiftData
+// `Schema.Version` is not Sendable; PostsDemo imports SwiftData the same way.
+@preconcurrency import SwiftData
 import StrataCore
 import StrataTesting
 import PostsDemo
