@@ -38,7 +38,7 @@ package struct MigrationJournal: Sendable {
     }
 
     package enum Event: Sendable {
-        case migrationStarted(planID: String, fromVersion: String, toVersion: String, storeFile: String)
+        case migrationStarted(planID: String, fromVersion: String, toVersion: String, storeFile: String, appVersion: String? = nil)
         case backupCreated(planID: String, backupPath: String)
         case migrationCompleted(planID: String, durationMs: Int64, migrationRan: Bool)
         case rollbackStarted(planID: String, reason: String)
@@ -51,7 +51,7 @@ package struct MigrationJournal: Sendable {
 
         var planID: String {
             switch self {
-            case .migrationStarted(let id, _, _, _),
+            case .migrationStarted(let id, _, _, _, _),
                  .backupCreated(let id, _),
                  .migrationCompleted(let id, _, _),
                  .rollbackStarted(let id, _),
@@ -77,8 +77,10 @@ package struct MigrationJournal: Sendable {
 
         var detail: [String: String] {
             switch self {
-            case .migrationStarted(_, let from, let to, let file):
-                return ["from": from, "to": to, "storeFile": file]
+            case .migrationStarted(_, let from, let to, let file, let appVersion):
+                var detail = ["from": from, "to": to, "storeFile": file]
+                if let appVersion { detail["appVersion"] = appVersion }
+                return detail
             case .backupCreated(_, let path):
                 return ["backupPath": path]
             case .migrationCompleted(_, let ms, let ran):
@@ -185,6 +187,56 @@ package struct MigrationJournal: Sendable {
         }
 
         return startedOrder.filter { !finished.contains($0) }
+    }
+
+    /// The running app's version and build, recorded with each migration so
+    /// interrupted attempts can be counted per app build.
+    package static var currentAppVersion: String {
+        let info = Bundle.main.infoDictionary
+        let version = info?["CFBundleShortVersionString"] as? String ?? "?"
+        let build = info?["CFBundleVersion"] as? String ?? "?"
+        return "\(version) (\(build))"
+    }
+
+    /// How many attempts to migrate to `toVersion` were interrupted (the
+    /// process died before they finished) while running `appVersion`.
+    ///
+    /// An attempt counts once recovery has closed it
+    /// (`crashRecoveryApplied` / `crashRecoverySkipped`) and it never recorded
+    /// a `rollbackStarted`, which marks a migration that failed with an error
+    /// rather than being killed. Attempts made by another app version are
+    /// ignored, so shipping an update allows a fresh try. Entries written
+    /// before the app version was recorded never count.
+    ///
+    /// ``compact(keepingDays:)`` runs only after a completed migration and
+    /// drops only entries older than its threshold, so it cannot erase a
+    /// recent attempt.
+    package func interruptedAttempts(toVersion: String, appVersion: String) -> Int {
+        struct Attempt {
+            var toVersion: String?
+            var appVersion: String?
+            var failed = false
+            var recovered = false
+        }
+        var attempts: [String: Attempt] = [:]
+        for entry in load() {
+            var attempt = attempts[entry.planID] ?? Attempt()
+            switch entry.event {
+            case "migrationStarted":
+                attempt.toVersion = entry.detail["to"]
+                attempt.appVersion = entry.detail["appVersion"]
+            case "rollbackStarted":
+                attempt.failed = true
+            case "crashRecoveryApplied", "crashRecoverySkipped":
+                attempt.recovered = true
+            default:
+                break
+            }
+            attempts[entry.planID] = attempt
+        }
+        return attempts.values.filter {
+            $0.recovered && !$0.failed && $0.toVersion == toVersion && $0.appVersion == appVersion
+        }.count
     }
 
     /// The backup directory recorded for `planID`, if any.

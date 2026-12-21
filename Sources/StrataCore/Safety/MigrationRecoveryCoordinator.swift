@@ -82,6 +82,10 @@ package struct MigrationRecoveryCoordinator: Sendable {
                     "[Strata] Restoring from backup: \(backupURL.path, privacy: .public)"
                 )
                 try backupManager.restore(from: backupURL)
+                // The store now matches this backup, and the next attempt
+                // takes its own. Keeping it would add one full copy per
+                // interrupted launch.
+                try? FileManager.default.removeItem(at: backupURL)
 
                 journal.append(.crashRecoveryApplied(
                     priorPlanID: incompletePlanID,

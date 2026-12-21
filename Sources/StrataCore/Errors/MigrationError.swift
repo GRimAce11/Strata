@@ -40,9 +40,11 @@ public enum MigrationError: Error, Sendable, CustomStringConvertible {
     /// Failed to restore the store from backup after a migration failure.
     case rollbackFailed(underlying: any Error, attemptedRestoreFrom: URL)
 
-    /// The migration itself failed; if `backupAvailableAt` is non-nil the
-    /// original store has been restored at the canonical location and the
-    /// caller may choose what to do next.
+    /// The migration itself failed. If `backupAvailableAt` is non-nil, the
+    /// original store is restored from it by the next
+    /// ``SafeModelContainer/make(for:plan:storeURL:safety:cloudKitDatabase:configurations:)``
+    /// (before any container opens), not at the moment of failure. Open the
+    /// store only through `make` until then.
     case migrationFailed(underlying: any Error, backupAvailableAt: URL?)
 
     /// Validation found a problem before the migration ran. Migration was
@@ -64,6 +66,17 @@ public enum MigrationError: Error, Sendable, CustomStringConvertible {
     /// only the hook's side-effects (e.g. analytics) failed.
     /// The backup is preserved at `backupAvailableAt` if one was made.
     case postMigrationHookFailed(underlying: any Error, backupAvailableAt: URL?)
+
+    /// The migration to this schema version was killed on every one of its
+    /// last `attempts` tries (launch watchdog, jetsam, force quit), so Strata
+    /// restored the pre-migration store and did not try again.
+    ///
+    /// The store is intact at its old version. Strata tries again once the
+    /// app is updated (a new version or build). To avoid reaching this, call
+    /// `make` after the first frame (for example from `.task` over a
+    /// loading view) instead of blocking `App.init`, so the watchdog does not
+    /// kill a long migration.
+    case migrationRepeatedlyInterrupted(attempts: Int)
 
     public var description: String {
         switch self {
@@ -96,6 +109,9 @@ public enum MigrationError: Error, Sendable, CustomStringConvertible {
             return "Schema drift detected:\n - " + reasons.joined(separator: "\n - ")
         case .storeUnreadable(let path, let err):
             return "Store unreadable at \(path.path): \(err)"
+        case .migrationRepeatedlyInterrupted(let attempts):
+            return "Migration was interrupted \(attempts) times in a row; the store was restored " +
+                   "and the migration will not be retried until the app is updated."
         case .postMigrationHookFailed(let err, let backup):
             let suffix = backup.map { " (backup at: \($0.path))" } ?? ""
             return "postMigration hook failed (migration itself succeeded): \(err)\(suffix)"

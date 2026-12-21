@@ -30,11 +30,16 @@ public enum SafeModelContainer {
         /// failure to the user and let them choose what to do.
         case backupOnly
 
-        /// Take a backup before migration. If migration throws, restore
-        /// the store from the backup so the next launch starts from a
-        /// known-good state. The default.
+        /// Take a backup before migration. If migration throws, the store is
+        /// restored from the backup by the next `make` (before any container
+        /// opens), so the next launch starts from a known-good state. The
+        /// default.
         case backupAndRollback
     }
+
+    /// Interrupted attempts at one migration (per app version) after which
+    /// Strata stops retrying it.
+    private static let maxInterruptedAttempts = 2
 
     /// Run the migration described by `plan` and return a container open
     /// at the destination schema.
@@ -161,6 +166,19 @@ public enum SafeModelContainer {
             ?? plan.stages.first.map { String(describing: $0.fromSchema) } ?? "?"
         let destinationVersion = plan.stages.last.map { String(describing: $0.toSchema) } ?? "?"
 
+        // Stop retrying a migration the system keeps killing. Recovery above
+        // has already restored the store, so this only refuses to start
+        // another attempt (and take another backup).
+        let appVersion = MigrationJournal.currentAppVersion
+        let interrupted = MigrationJournal(storeURL: storeURL)
+            .interruptedAttempts(toVersion: destinationVersion, appVersion: appVersion)
+        if interrupted >= maxInterruptedAttempts {
+            StrataLog.safety.fault(
+                "[Strata] Migration to \(destinationVersion, privacy: .public) was interrupted \(interrupted, privacy: .public) times; not retrying until the app is updated."
+            )
+            throw MigrationError.migrationRepeatedlyInterrupted(attempts: interrupted)
+        }
+
         // 4. Optional backup. makeBackup() returns nil on first launch
         //    (store doesn't exist yet) — nothing to back up.
         let backup: URL?
@@ -180,24 +198,30 @@ public enum SafeModelContainer {
             planID: planID,
             fromVersion: sourceVersion,
             toVersion: destinationVersion,
-            storeFile: storeURL.lastPathComponent
+            storeFile: storeURL.lastPathComponent,
+            appVersion: appVersion
         ))
         if let backup {
             journal.append(.backupCreated(planID: planID, backupPath: backup.path))
         }
 
-        // Closes this plan in the journal after a failure, restoring the
-        // backup first when the safety level allows. Without the closing
-        // entry the next launch would treat the failure as a crash.
-        func rollBack(reason: String) throws {
+        // Handles a failure in this launch. With `.backupAndRollback` and a
+        // backup, the restore is deferred: the plan stays open in the journal
+        // and the next `make` restores it before any container exists.
+        // Restoring here would delete and replace the store files while
+        // SwiftData, or a hook, may still hold a connection to them. Otherwise
+        // there is nothing to restore, so the plan is closed right away;
+        // without the closing entry the next launch would treat the failure
+        // as a crash.
+        func recordFailure(reason: String) {
             journal.append(.rollbackStarted(planID: planID, reason: reason))
             if effectiveSafety == .backupAndRollback, let backup {
                 StrataLog.safety.error(
-                    "[Strata] Migration failed; rolling back from \(backup.path, privacy: .public)"
+                    "[Strata] Migration failed; the store will be restored from \(backup.path, privacy: .public) on the next launch"
                 )
-                try BackupManager(storeURL: storeURL).restore(from: backup)
+            } else {
+                journal.append(.rollbackCompleted(planID: planID))
             }
-            journal.append(.rollbackCompleted(planID: planID))
         }
 
         // 6. Pre-migration hook. It receives the store URL and may have
@@ -212,7 +236,7 @@ public enum SafeModelContainer {
             do {
                 try pre(ctx)
             } catch {
-                try rollBack(reason: "preMigration hook failed: \(error)")
+                recordFailure(reason: "preMigration hook failed: \(error)")
                 throw error
             }
         }
@@ -224,7 +248,7 @@ public enum SafeModelContainer {
         } catch {
             // Migration itself failed — restore from backup if the safety
             // level allows, and close the plan in the journal.
-            try rollBack(reason: "migration failed: \(error)")
+            recordFailure(reason: "migration failed: \(error)")
             throw MigrationError.migrationFailed(underlying: error, backupAvailableAt: backup)
         }
 

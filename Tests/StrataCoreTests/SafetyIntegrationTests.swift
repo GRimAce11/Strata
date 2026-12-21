@@ -1,4 +1,5 @@
 import XCTest
+import Darwin
 import SwiftData
 import StrataCore
 import StrataTesting
@@ -79,10 +80,67 @@ final class SafetyIntegrationTests: XCTestCase, MigrationTestCase {
             XCTAssertNotNil(backup, "A backup should have been taken before migrating")
         }
 
+        // The restore is deferred: the plan stays open and the backup is kept
+        // until the next launch, when no container can hold the store.
+        XCTAssertNotNil(MigrationJournal(storeURL: store).findIncompletePlanID())
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: backupRoot(of: store).path).count, 1)
+
+        let result = try MigrationRecoveryCoordinator(storeURL: store).checkAndRecover()
+        guard case .recoveredFromBackup = result else { return XCTFail("Expected a restore, got \(result)") }
+
         // The store is back at V1 with its data, and the journal is closed.
         XCTAssertEqual(try v1Titles(at: store), ["Hello", "World"])
         XCTAssertFalse(SafeModelContainer.storeIsCurrent(at: store, destination: PostsSchemaV2.self))
         XCTAssertNil(MigrationJournal(storeURL: store).findIncompletePlanID())
+    }
+
+    /// After a failure in the same launch no file descriptor may still point
+    /// at the store, so the deferred restore never races a live connection.
+    func test_failed_migration_leaves_no_open_descriptor_on_the_store() async throws {
+        let store = try makeV1Store(titles: ["Hello"])
+        let failing = MigrationPlan(schemas: [PostsSchemaV1.self, PostsSchemaV2.self]) {
+            Stage(from: PostsSchemaV1.self, to: PostsSchemaV2.self) {
+                Assert.custom("always fails") { _ in false }
+            }
+        }
+        func identity(_ url: URL) -> [UInt64] {
+            var info = stat()
+            guard stat(url.path, &info) == 0 else { return [] }
+            return [UInt64(UInt32(bitPattern: info.st_dev)), UInt64(info.st_ino)]
+        }
+        let watched = companions(of: store).map(identity).filter { !$0.isEmpty }
+
+        _ = try? await SafeModelContainer.make(
+            for: Schema(versionedSchema: PostsSchemaV2.self),
+            plan: failing,
+            storeURL: store,
+            safety: .backupAndRollback
+        )
+
+        for descriptor in 0..<getdtablesize() {
+            var info = stat()
+            guard fstat(descriptor, &info) == 0 else { continue }
+            XCTAssertFalse(
+                watched.contains([UInt64(UInt32(bitPattern: info.st_dev)), UInt64(info.st_ino)]),
+                "File descriptor \(descriptor) still refers to the store or its -wal/-shm"
+            )
+        }
+    }
+
+    /// Restore replaces the store with a new file rather than writing into
+    /// the old one, so a connection that outlived it can't touch the result.
+    func test_restore_replaces_the_store_file() throws {
+        let store = try makeV1Store(titles: ["Hello"])
+        let backup = try XCTUnwrap(BackupManager(storeURL: store).makeBackup())
+        var before = stat()
+        XCTAssertEqual(stat(store.path, &before), 0)
+
+        try BackupManager(storeURL: store).restore(from: backup)
+
+        var after = stat()
+        XCTAssertEqual(stat(store.path, &after), 0)
+        XCTAssertNotEqual(before.st_ino, after.st_ino)
+        XCTAssertEqual(try v1Titles(at: store), ["Hello"])
     }
 
     // MARK: - Crash recovery
@@ -110,6 +168,69 @@ final class SafetyIntegrationTests: XCTestCase, MigrationTestCase {
         let titles = try ModelContext(container).fetch(FetchDescriptor<PostsSchemaV2.Post>()).map(\.title)
         XCTAssertEqual(titles, ["Keep me"])
         XCTAssertNil(journal.findIncompletePlanID())
+    }
+
+    // MARK: - Repeated interruptions
+
+    /// Seeds the journal as if earlier launches were killed mid-migration:
+    /// one attempt already recovered, one still open with a backup.
+    private func seedInterruptedAttempts(store: URL, appVersion: String) throws {
+        let journal = MigrationJournal(storeURL: store)
+        journal.append(.migrationStarted(planID: "first", fromVersion: "PostsSchemaV1", toVersion: "PostsSchemaV2", storeFile: store.lastPathComponent, appVersion: appVersion))
+        journal.append(.crashRecoveryApplied(priorPlanID: "first", restoredFrom: "gone"))
+        let backup = try XCTUnwrap(BackupManager(storeURL: store).makeBackup())
+        journal.append(.migrationStarted(planID: "second", fromVersion: "PostsSchemaV1", toVersion: "PostsSchemaV2", storeFile: store.lastPathComponent, appVersion: appVersion))
+        journal.append(.backupCreated(planID: "second", backupPath: backup.path))
+    }
+
+    func test_migration_killed_twice_is_not_retried() async throws {
+        let store = try makeV1Store(titles: ["Keep me"])
+        try seedInterruptedAttempts(store: store, appVersion: MigrationJournal.currentAppVersion)
+
+        for _ in 0..<2 {   // blocked on every launch, not just the first
+            do {
+                _ = try await SafeModelContainer.make(
+                    for: Schema(versionedSchema: PostsSchemaV2.self),
+                    plan: v1ToV2,
+                    storeURL: store,
+                    safety: .backupAndRollback
+                )
+                XCTFail("Expected migrationRepeatedlyInterrupted")
+            } catch MigrationError.migrationRepeatedlyInterrupted(let attempts) {
+                XCTAssertEqual(attempts, 2)
+            }
+        }
+
+        XCTAssertEqual(try v1Titles(at: store), ["Keep me"])
+        XCTAssertNil(MigrationJournal(storeURL: store).findIncompletePlanID())
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: backupRoot(of: store).path).count, 0,
+                       "Blocked launches must not pile up backups")
+    }
+
+    func test_interrupted_attempts_from_an_older_app_version_do_not_block() async throws {
+        let store = try makeV1Store(titles: ["Keep me"])
+        try seedInterruptedAttempts(store: store, appVersion: "0.0.0 (older build)")
+
+        let container = try await SafeModelContainer.make(
+            for: Schema(versionedSchema: PostsSchemaV2.self),
+            plan: v1ToV2,
+            storeURL: store,
+            safety: .backupAndRollback
+        )
+        let titles = try ModelContext(container).fetch(FetchDescriptor<PostsSchemaV2.Post>()).map(\.title)
+        XCTAssertEqual(titles, ["Keep me"])
+    }
+
+    func test_failed_attempts_are_not_counted_as_interruptions() throws {
+        let store = try makeV1Store(titles: ["x"])
+        let journal = MigrationJournal(storeURL: store)
+        let app = MigrationJournal.currentAppVersion
+        for id in ["a", "b"] {
+            journal.append(.migrationStarted(planID: id, fromVersion: "1", toVersion: "2", storeFile: "s", appVersion: app))
+            journal.append(.rollbackStarted(planID: id, reason: "migration failed"))
+            journal.append(.crashRecoveryApplied(priorPlanID: id, restoredFrom: "gone"))
+        }
+        XCTAssertEqual(journal.interruptedAttempts(toVersion: "2", appVersion: app), 0)
     }
 
     // MARK: - Fast path

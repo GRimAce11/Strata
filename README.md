@@ -296,7 +296,8 @@ What `SafeModelContainer.make` does, with the default
 3. **Back up** the store to `.strata-backups/backup-<timestamp>-<id>/` next to
    it, using SQLite's online backup API. The copy is a single consistent file,
    even if the store has an un-checkpointed `-wal`.
-4. Run the `preMigration` hook. If it throws, the store is restored.
+4. Run the `preMigration` hook. If it throws, the store is restored (on the
+   next launch; see below).
 5. **Migrate** through SwiftData. Operations run inside `willMigrate` /
    `didMigrate`, assertions last.
 6. If SwiftData turned out to have nothing to do, **discard** the backup.
@@ -305,9 +306,14 @@ What `SafeModelContainer.make` does, with the default
    `MigrationError.postMigrationHookFailed` but does not roll back, because the
    migration itself succeeded.
 
-If step 4 or 5 throws, Strata **restores** the backup and throws
-`MigrationError.migrationFailed(underlying:backupAvailableAt:)`, so the next
-launch starts from the pre-migration store.
+If step 4 or 5 throws, Strata throws
+`MigrationError.migrationFailed(underlying:backupAvailableAt:)` and **restores**
+the backup at the start of the next `make`, so that launch starts from the
+pre-migration store. The restore is deferred on purpose: replacing the store
+files while SwiftData (or a hook) may still hold a connection to them is
+unsafe, and at the start of the next launch no container exists. Until then,
+open the store only through `SafeModelContainer.make`, and don't keep a
+container alive from a `preMigration` hook.
 
 | `safety:` | Backup | Rollback on error |
 |---|:-:|:-:|
@@ -327,7 +333,35 @@ a migration started and never finished, it restores **the backup taken for
 that migration** (never an older or newer one), records the recovery, and
 continues. Each interruption is recovered once. If there is no backup for it
 (for example with `safety: .none`), Strata logs a fault and lets SwiftData open
-the store as it is.
+the store as it is. After a restore, that backup is deleted (the store matches
+it, and the next attempt takes its own), so retries don't pile up backups.
+
+**A migration that is killed every time.** If the system kills the app during
+the same migration twice in a row (the launch watchdog, jetsam, a force quit
+during a long loading screen), Strata restores the store and then throws
+`MigrationError.migrationRepeatedlyInterrupted` instead of trying a third
+time. Your app keeps its old data and can show a message; Strata tries again
+after an app update (a new version or build). Failures that throw an error are
+not counted, only kills.
+
+To keep the watchdog from killing a long migration, call `make` after the
+first frame, for example from `.task` over a loading view, and never by
+blocking `App.init`:
+
+```swift
+struct RootView: View {
+    @State private var container: ModelContainer?
+
+    var body: some View {
+        if let container {
+            ContentView().modelContainer(container)
+        } else {
+            ProgressView("Updating your data…")
+                .task { container = try? await SafeModelContainer.make(/* … */) }
+        }
+    }
+}
+```
 
 ### Dry run
 

@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **A migration killed on every launch was retried forever.** After two
+  interrupted attempts at the same migration on the same app version, `make`
+  now restores the store and throws
+  `MigrationError.migrationRepeatedlyInterrupted` without migrating. A new app
+  version or build allows another try. The journal records the app version
+  with each migration start.
+- **Recovery no longer leaves a backup per interrupted attempt.** The backup
+  that was just restored is deleted.
+- **A failed migration no longer restores the store in the same launch**,
+  where SwiftData (or a hook) may still hold a connection to the files. The
+  restore now happens at the start of the next `make`, before any container
+  exists. `migrationFailed` still reports the backup location.
+
 ## [0.5.0] — 2026-12-03
 
 ### Fixed
