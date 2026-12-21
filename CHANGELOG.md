@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.0] — 2026-12-21
+
 ### Added
 
 - **`BackupPolicy`**: `SafeModelContainer.make(... backupPolicy:)` sets how long
@@ -409,7 +411,8 @@ introspection has a stable protocol seam but is not yet implemented).
 - CloudKit-synced stores are not yet supported.
 - `StoreIntrospector`'s SQLite backend is not yet implemented.
 
-[Unreleased]: https://github.com/GRimAce11/Strata/compare/0.6.1...HEAD
+[Unreleased]: https://github.com/GRimAce11/Strata/compare/0.7.0...HEAD
+[0.7.0]: https://github.com/GRimAce11/Strata/compare/0.6.1...0.7.0
 [0.6.1]: https://github.com/GRimAce11/Strata/compare/0.6.0...0.6.1
 [0.6.0]: https://github.com/GRimAce11/Strata/compare/0.5.0...0.6.0
 [0.5.0]: https://github.com/GRimAce11/Strata/compare/0.4.1...0.5.0
