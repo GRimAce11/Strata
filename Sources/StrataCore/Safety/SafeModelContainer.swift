@@ -214,13 +214,13 @@ public enum SafeModelContainer {
         // without the closing entry the next launch would treat the failure
         // as a crash.
         func recordFailure(reason: String) {
-            journal.append(.rollbackStarted(planID: planID, reason: reason))
             if effectiveSafety == .backupAndRollback, let backup {
+                journal.append(.rollbackStarted(planID: planID, reason: reason))
                 StrataLog.safety.error(
                     "[Strata] Migration failed; the store will be restored from \(backup.path, privacy: .public) on the next launch"
                 )
             } else {
-                journal.append(.rollbackCompleted(planID: planID))
+                journal.append(.migrationFailed(planID: planID, reason: reason))
             }
         }
 

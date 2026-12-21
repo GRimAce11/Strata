@@ -233,6 +233,45 @@ final class SafetyIntegrationTests: XCTestCase, MigrationTestCase {
         XCTAssertEqual(journal.interruptedAttempts(toVersion: "2", appVersion: app), 0)
     }
 
+    func test_failure_without_a_restore_is_journaled_as_failed_not_rolled_back() async throws {
+        let store = try makeV1Store(titles: ["Hello"])
+        let failing = MigrationPlan(schemas: [PostsSchemaV1.self, PostsSchemaV2.self]) {
+            Stage(from: PostsSchemaV1.self, to: PostsSchemaV2.self) {
+                Assert.custom("always fails") { _ in false }
+            }
+        }
+
+        _ = try? await SafeModelContainer.make(
+            for: Schema(versionedSchema: PostsSchemaV2.self),
+            plan: failing,
+            storeURL: store,
+            safety: .backupOnly
+        )
+
+        let journal = MigrationJournal(storeURL: store)
+        let events = journal.load().map(\.event)
+        XCTAssertTrue(events.contains("migrationFailed"))
+        XCTAssertFalse(events.contains("rollbackStarted"))
+        XCTAssertFalse(events.contains("rollbackCompleted"))
+        XCTAssertNil(journal.findIncompletePlanID())
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: backupRoot(of: store).path).count, 1,
+                       ".backupOnly keeps its backup for manual recovery")
+        // A thrown failure is not a kill, even once recovery-style entries exist.
+        XCTAssertEqual(journal.interruptedAttempts(toVersion: "PostsSchemaV2", appVersion: MigrationJournal.currentAppVersion), 0)
+    }
+
+    func test_migrationFailed_is_not_counted_as_an_interruption() throws {
+        let store = try makeV1Store(titles: ["x"])
+        let journal = MigrationJournal(storeURL: store)
+        let app = MigrationJournal.currentAppVersion
+        for id in ["a", "b"] {
+            journal.append(.migrationStarted(planID: id, fromVersion: "1", toVersion: "2", storeFile: "s", appVersion: app))
+            journal.append(.migrationFailed(planID: id, reason: "boom"))
+        }
+        XCTAssertNil(journal.findIncompletePlanID())
+        XCTAssertEqual(journal.interruptedAttempts(toVersion: "2", appVersion: app), 0)
+    }
+
     // MARK: - Fast path
 
     /// The fast path depends on SwiftData recording the schema's version

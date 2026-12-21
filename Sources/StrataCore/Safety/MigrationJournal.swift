@@ -23,18 +23,18 @@ import Foundation
 /// ## Recovery detection
 ///
 /// On every launch ``MigrationRecoveryCoordinator`` calls ``findIncompletePlanID()``.
-/// If a `migrationStarted` entry exists with no subsequent `migrationCompleted`
-/// or `rollbackCompleted` for the same `planID`, the previous migration was
-/// interrupted (crash, jetsam, etc.) and recovery should run.
+/// If a `migrationStarted` entry exists with no subsequent `migrationCompleted`,
+/// `rollbackCompleted` or `migrationFailed` for the same `planID`, the previous
+/// migration was interrupted (crash, jetsam, etc.) and recovery should run.
 package struct MigrationJournal: Sendable {
 
     // MARK: - Entry types
 
     package struct Entry: Codable, Sendable {
-        let timestamp: String   // ISO 8601 UTC
-        let planID: String
-        let event: String       // discriminator
-        let detail: [String: String]  // event-specific key-value pairs
+        package let timestamp: String   // ISO 8601 UTC
+        package let planID: String
+        package let event: String       // discriminator
+        package let detail: [String: String]  // event-specific key-value pairs
     }
 
     package enum Event: Sendable {
@@ -43,6 +43,10 @@ package struct MigrationJournal: Sendable {
         case migrationCompleted(planID: String, durationMs: Int64, migrationRan: Bool)
         case rollbackStarted(planID: String, reason: String)
         case rollbackCompleted(planID: String)
+        /// The migration failed and nothing was restored (`.backupOnly`,
+        /// `.none`, or no backup to restore). Closes the plan so the next
+        /// launch does not treat the failure as a crash.
+        case migrationFailed(planID: String, reason: String)
         case crashRecoveryApplied(priorPlanID: String, restoredFrom: String)
         /// An interrupted migration was found but its own backup was missing,
         /// so nothing was restored. Closes the plan so the next launch does
@@ -55,7 +59,8 @@ package struct MigrationJournal: Sendable {
                  .backupCreated(let id, _),
                  .migrationCompleted(let id, _, _),
                  .rollbackStarted(let id, _),
-                 .rollbackCompleted(let id):
+                 .rollbackCompleted(let id),
+                 .migrationFailed(let id, _):
                 return id
             case .crashRecoveryApplied(let id, _),
                  .crashRecoverySkipped(let id, _):
@@ -70,6 +75,7 @@ package struct MigrationJournal: Sendable {
             case .migrationCompleted:     return "migrationCompleted"
             case .rollbackStarted:        return "rollbackStarted"
             case .rollbackCompleted:      return "rollbackCompleted"
+            case .migrationFailed:        return "migrationFailed"
             case .crashRecoveryApplied:   return "crashRecoveryApplied"
             case .crashRecoverySkipped:   return "crashRecoverySkipped"
             }
@@ -89,6 +95,8 @@ package struct MigrationJournal: Sendable {
                 return ["reason": reason]
             case .rollbackCompleted:
                 return [:]
+            case .migrationFailed(_, let reason):
+                return ["reason": reason]
             case .crashRecoveryApplied(_, let path):
                 return ["restoredFrom": path]
             case .crashRecoverySkipped(_, let reason):
@@ -178,7 +186,7 @@ package struct MigrationJournal: Sendable {
             switch entry.event {
             case "migrationStarted":
                 startedOrder.append(entry.planID)
-            case "migrationCompleted", "rollbackCompleted",
+            case "migrationCompleted", "rollbackCompleted", "migrationFailed",
                  "crashRecoveryApplied", "crashRecoverySkipped":
                 finished.insert(entry.planID)
             default:
@@ -203,7 +211,7 @@ package struct MigrationJournal: Sendable {
     ///
     /// An attempt counts once recovery has closed it
     /// (`crashRecoveryApplied` / `crashRecoverySkipped`) and it never recorded
-    /// a `rollbackStarted`, which marks a migration that failed with an error
+    /// a `rollbackStarted` or `migrationFailed`, which marks a migration that failed with an error
     /// rather than being killed. Attempts made by another app version are
     /// ignored, so shipping an update allows a fresh try. Entries written
     /// before the app version was recorded never count.
@@ -225,7 +233,7 @@ package struct MigrationJournal: Sendable {
             case "migrationStarted":
                 attempt.toVersion = entry.detail["to"]
                 attempt.appVersion = entry.detail["appVersion"]
-            case "rollbackStarted":
+            case "rollbackStarted", "migrationFailed":
                 attempt.failed = true
             case "crashRecoveryApplied", "crashRecoverySkipped":
                 attempt.recovered = true

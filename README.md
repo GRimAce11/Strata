@@ -645,12 +645,6 @@ Items marked **good first issue** are self-contained; see
       schema, and take the backed-up path when they differ, even if the
       `versionIdentifier` matches. Closes the fast-path gap in Known
       limitations.
-- [ ] [#2](https://github.com/GRimAce11/Strata/issues/2) **Accurate journal entries for `.backupOnly` / `.none`.** With these
-      levels a failed migration is still recorded as `rollbackStarted` /
-      `rollbackCompleted` although nothing was restored. (With
-      `.backupAndRollback` the plan now stays open until the next launch
-      restores it.) Record a distinct "failed, not rolled back" event
-      instead. *(good first issue)*
 - [ ] [#3](https://github.com/GRimAce11/Strata/issues/3) **Configurable backups:** retention period (fixed at 7 days) and backup
       location.
 
@@ -692,6 +686,7 @@ Items marked **good first issue** are self-contained; see
 - [x] CloudKit-synced stores with automatic rollback disabled (0.4.0)
 - [x] No backup on launches with nothing to migrate; bounded journal (0.5.0)
 - [x] Deferred rollback; stop retrying a migration killed twice (0.6.0)
+- [x] Journal records `migrationFailed` when nothing was restored (#2)
 - [x] `SafeModelContainer.dryRun` — simulate without touching the real store
 - [x] `MigrationTestCase` — fixture, migrate, seed and benchmark helpers
 - [x] `assertMigrationSnapshot` — recorded, byte-stable JSON snapshots

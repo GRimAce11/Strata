@@ -11,7 +11,7 @@ import Foundation
 ///
 /// The coordinator reads the ``MigrationJournal`` for the store and looks for
 /// a `migrationStarted` entry with no subsequent `migrationCompleted` or
-/// `rollbackCompleted`. If found, the previous migration session did not finish
+/// `rollbackCompleted` or `migrationFailed`. If found, the previous migration session did not finish
 /// cleanly.
 ///
 /// ## Recovery strategy
