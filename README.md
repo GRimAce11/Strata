@@ -72,7 +72,7 @@ Add Strata to your `Package.swift`:
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/GRimAce11/Strata", from: "0.5.0"),
+    .package(url: "https://github.com/GRimAce11/Strata", from: "0.6.0"),
 ],
 targets: [
     .target(name: "MyApp",      dependencies: ["StrataCore"]),
@@ -689,6 +689,7 @@ Items marked **good first issue** are self-contained; see
 - [x] Crash recovery via a migration journal; actor-serialized migrations (0.4.0)
 - [x] CloudKit-synced stores with automatic rollback disabled (0.4.0)
 - [x] No backup on launches with nothing to migrate; bounded journal (0.5.0)
+- [x] Deferred rollback; stop retrying a migration killed twice (0.6.0)
 - [x] `SafeModelContainer.dryRun` — simulate without touching the real store
 - [x] `MigrationTestCase` — fixture, migrate, seed and benchmark helpers
 - [x] `assertMigrationSnapshot` — recorded, byte-stable JSON snapshots

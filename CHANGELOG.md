@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.0] — 2026-12-21
+
+### Added
+
+- `MigrationError.migrationRepeatedlyInterrupted(attempts:)`, thrown when a
+  migration was killed twice in a row on the same app version. Add a case for
+  it wherever you switch over `MigrationError`.
+
 ### Fixed
 
 - **A migration killed on every launch was retried forever.** After two
@@ -21,6 +29,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   where SwiftData (or a hook) may still hold a connection to the files. The
   restore now happens at the start of the next `make`, before any container
   exists. `migrationFailed` still reports the backup location.
+
+### Changed
+
+- CI uses `actions/checkout@v7` and `actions/cache@v6` (Node 24), thanks to
+  @NginxL (#16).
 
 ## [0.5.0] — 2026-12-03
 
@@ -367,7 +380,8 @@ introspection has a stable protocol seam but is not yet implemented).
 - CloudKit-synced stores are not yet supported.
 - `StoreIntrospector`'s SQLite backend is not yet implemented.
 
-[Unreleased]: https://github.com/GRimAce11/Strata/compare/0.5.0...HEAD
+[Unreleased]: https://github.com/GRimAce11/Strata/compare/0.6.0...HEAD
+[0.6.0]: https://github.com/GRimAce11/Strata/compare/0.5.0...0.6.0
 [0.5.0]: https://github.com/GRimAce11/Strata/compare/0.4.1...0.5.0
 [0.4.1]: https://github.com/GRimAce11/Strata/compare/0.4.0...0.4.1
 [0.4.0]: https://github.com/GRimAce11/Strata/compare/0.3.0...0.4.0
