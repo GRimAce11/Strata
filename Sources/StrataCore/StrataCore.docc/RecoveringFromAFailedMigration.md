@@ -17,7 +17,7 @@ All errors are ``MigrationError`` values.
 | `migrationRepeatedlyInterrupted(attempts:)` | The app was killed during the same migration twice in a row on this app version. | Restored and left at the old version. No third attempt until you ship an update. |
 | `validationFailed(reasons:)` | The plan is inconsistent (a schema is missing, stages are not adjacent). | Untouched. |
 | `backupFailed(underlying:path:)` | The backup could not be taken, so nothing was migrated. | Untouched. |
-| `rollbackFailed(underlying:attemptedRestoreFrom:)` | A restore failed. | Unknown. Use the backup path in the error. |
+| `rollbackFailed(underlying:attemptedRestoreFrom:)` | A restore failed. | As it was, if the backup couldn't be read. Otherwise unknown. Use the backup path in the error. |
 | `postMigrationHookFailed(underlying:backupAvailableAt:)` | The migration succeeded; only your `postMigration` hook threw. | Migrated and consistent. |
 
 ### Where the backups are

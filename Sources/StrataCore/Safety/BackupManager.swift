@@ -71,25 +71,37 @@ package struct BackupManager {
     }
 
     /// Restore the store from a previously-created backup directory.
-    /// Deletes any current `.store` / `-wal` / `-shm` first so the restored
-    /// state starts clean.
+    ///
+    /// The backup is copied beside the store before any live file is touched,
+    /// so a backup that is missing or can't be read leaves the store as it
+    /// was. Then the current `.store` / `-wal` / `-shm` are deleted and the
+    /// copy is renamed into place, so the restored state starts clean.
+    ///
+    /// If the process dies partway, the plan is still open in the journal and
+    /// the next `make` restores the same backup again.
     package func restore(from backupDir: URL) throws {
+        let fm = FileManager.default
         do {
-            for url in storeAndCompanions() {
-                if FileManager.default.fileExists(atPath: url.path) {
-                    try FileManager.default.removeItem(at: url)
-                }
+            if fm.fileExists(atPath: stagedStoreURL.path) {
+                try fm.removeItem(at: stagedStoreURL)   // left by an interrupted restore
             }
-            for url in try FileManager.default.contentsOfDirectory(
-                at: backupDir, includingPropertiesForKeys: nil
-            ) {
-                let dest = storeURL.deletingLastPathComponent().appending(path: url.lastPathComponent)
-                try FileManager.default.copyItem(at: url, to: dest)
+            try fm.copyItem(at: backupDir.appending(path: storeURL.lastPathComponent), to: stagedStoreURL)
+            for url in storeAndCompanions() where fm.fileExists(atPath: url.path) {
+                try fm.removeItem(at: url)
             }
+            try fm.moveItem(at: stagedStoreURL, to: storeURL)
             StrataLog.safety.notice("Restored store from \(backupDir.path, privacy: .public)")
         } catch {
+            try? fm.removeItem(at: stagedStoreURL)
             throw MigrationError.rollbackFailed(underlying: error, attemptedRestoreFrom: backupDir)
         }
+    }
+
+    /// Where a restore puts its copy of the backup before swapping it in:
+    /// beside the store, so the swap is a rename on the same volume.
+    package var stagedStoreURL: URL {
+        storeURL.deletingLastPathComponent()
+            .appending(path: ".strata-restore-\(storeURL.lastPathComponent)", directoryHint: .notDirectory)
     }
 
     /// Best-effort: apply the policy's retention to the backups in

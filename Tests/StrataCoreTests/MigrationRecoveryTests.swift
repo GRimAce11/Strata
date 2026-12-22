@@ -105,6 +105,26 @@ final class MigrationRecoveryTests: XCTestCase {
         }
     }
 
+    func test_emptied_backup_folder_leaves_store_alone_and_closes_plan() throws {
+        let storeURL = dir.appending(path: "app.store")
+        try write("current", to: storeURL)
+        let journal = MigrationJournal(storeURL: storeURL)
+        // An earlier recovery restored this backup and was killed while
+        // deleting it, after the file went but before the folder did.
+        let planBackup = try makeBackupDir(named: "backup-plan", storeURL: storeURL, contents: "pre-migration")
+        try FileManager.default.removeItem(at: planBackup.appending(path: storeURL.lastPathComponent))
+        startPlan("p1", journal: journal)
+        journal.append(.backupCreated(planID: "p1", backupPath: planBackup.path))
+
+        let coordinator = MigrationRecoveryCoordinator(storeURL: storeURL)
+        guard case .noBackupAvailable(let id) = try coordinator.checkAndRecover() else {
+            return XCTFail("Expected noBackupAvailable")
+        }
+        XCTAssertEqual(id, "p1")
+        XCTAssertEqual(try read(storeURL), "current")
+        XCTAssertNil(journal.findIncompletePlanID())
+    }
+
     func test_older_open_plans_are_closed_without_restoring_their_backups() throws {
         let storeURL = dir.appending(path: "app.store")
         try write("half-migrated", to: storeURL)
