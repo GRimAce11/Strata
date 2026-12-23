@@ -94,7 +94,8 @@ package struct BackupManager {
 
     /// Best-effort: apply the policy's retention to the backups in
     /// ``backupRoot``. Called after a successful migration to bound disk
-    /// usage. Only folders named `backup-*` are touched.
+    /// usage. Only folders named `backup-*` that hold this store's file are
+    /// touched.
     package func prune() {
         guard let entries = try? FileManager.default.contentsOfDirectory(
             at: backupRoot, includingPropertiesForKeys: [.creationDateKey]
@@ -103,7 +104,10 @@ package struct BackupManager {
         // Creation date is stable — backup dirs are written once and never
         // modified in place, so modification date can drift on APFS.
         var backups: [(url: URL, created: Date)] = entries.compactMap { entry in
+            // Stores in one folder share `.strata-backups/`, so only folders
+            // holding this store's file are this store's backups.
             guard entry.lastPathComponent.hasPrefix("backup-"),
+                  FileManager.default.fileExists(atPath: entry.appending(path: storeURL.lastPathComponent).path),
                   let created = (try? entry.resourceValues(forKeys: [.creationDateKey]))?.creationDate
             else { return nil }
             return (entry, created)

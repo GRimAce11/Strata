@@ -351,8 +351,9 @@ let container = try await SafeModelContainer.make(
 | `directory` | `nil` | Where backups go. Strata adds a subfolder named after the store file, so stores can share one folder. |
 
 Retention runs only after a successful migration, so the backup of a failed
-one is never pruned by that launch. Only folders named `backup-*` are
-touched. Crash recovery restores the backup path recorded in the journal, so
+one is never pruned by that launch. Only folders named `backup-*` that hold
+the store's own file are touched, so stores in one folder never prune each
+other's backups. Crash recovery restores the backup path recorded in the journal, so
 changing `directory` between launches never strands a backup. Make sure a
 custom directory is somewhere your app can write to and that you want included
 in (or excluded from) device backups.

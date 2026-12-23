@@ -382,6 +382,23 @@ final class SafetyIntegrationTests: XCTestCase, MigrationTestCase {
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: manager.backupRoot.path), ["keep-me"])
     }
 
+    func test_prune_leaves_another_stores_backups_in_a_shared_folder() throws {
+        for policy in [BackupPolicy.default, BackupPolicy(retentionDays: 0), BackupPolicy(retentionDays: 30, maxBackups: 1)] {
+            let store = try makeV1Store(titles: ["x"])
+            let neighbour = store.deletingLastPathComponent().appending(path: "Neighbour.store")
+            try SQLiteStoreBackup.copy(from: store, to: neighbour)
+            let mine = try makeBackups(of: store, policy: policy, agesInDays: [9, 1])
+            let theirs = try makeBackups(of: neighbour, policy: policy, agesInDays: [8])
+            XCTAssertEqual(BackupManager(storeURL: store).backupRoot, BackupManager(storeURL: neighbour).backupRoot)
+
+            BackupManager(storeURL: store, policy: policy).prune()
+
+            XCTAssertFalse(FileManager.default.fileExists(atPath: mine[0].path), "\(policy)")
+            XCTAssertTrue(FileManager.default.fileExists(atPath: theirs[0].path),
+                          "The neighbour's backup is not this store's to prune (\(policy))")
+        }
+    }
+
     func test_backups_go_to_the_custom_directory() async throws {
         let store = try makeV1Store(titles: ["Old"])
         let custom = try makeTempDirectory()

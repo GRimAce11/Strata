@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Pruning could delete another store's backup.** Stores in the same folder
+  share `.strata-backups/`, and `prune()` looked only at folder names and
+  dates. One store's successful migration could delete the other's backup,
+  even one its next launch had to restore after a failed migration: at once
+  with `maxBackups: 1` or `retentionDays: 0`, and after `retentionDays` (7 by
+  default) otherwise. It now prunes only folders holding its own store file.
+
 ## [0.12.0] — 2026-12-21
 
 ### Added
