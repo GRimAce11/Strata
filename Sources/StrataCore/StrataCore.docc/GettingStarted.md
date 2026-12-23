@@ -10,7 +10,7 @@ Strata sits on top of SwiftData's `VersionedSchema`. You keep one `VersionedSche
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/GRimAce11/Strata", from: "0.7.0"),
+    .package(url: "https://github.com/GRimAce11/Strata", from: "0.13.0"),
 ],
 targets: [
     .target(name: "MyApp", dependencies: ["StrataCore"]),

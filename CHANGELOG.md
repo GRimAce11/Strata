@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.13.0] — 2026-12-23
+
 ### Added
 
 - **`assertSchemaFrozen` / `expectSchemaFrozen`** in `StrataTesting` record a
@@ -512,7 +514,8 @@ introspection has a stable protocol seam but is not yet implemented).
 - CloudKit-synced stores are not yet supported.
 - `StoreIntrospector`'s SQLite backend is not yet implemented.
 
-[Unreleased]: https://github.com/GRimAce11/Strata/compare/0.12.0...HEAD
+[Unreleased]: https://github.com/GRimAce11/Strata/compare/0.13.0...HEAD
+[0.13.0]: https://github.com/GRimAce11/Strata/compare/0.12.0...0.13.0
 [0.12.0]: https://github.com/GRimAce11/Strata/compare/0.11.0...0.12.0
 [0.11.0]: https://github.com/GRimAce11/Strata/compare/0.10.0...0.11.0
 [0.10.0]: https://github.com/GRimAce11/Strata/compare/0.9.0...0.10.0
