@@ -299,7 +299,7 @@ What `SafeModelContainer.make` does, with the default
      container directly and stops here: no backup, no journal writes, no
      hooks. This is what happens on almost every launch.
 3. **Back up** the store to `.strata-backups/backup-<timestamp>-<id>/` next to
-   it (or to your `BackupPolicy.directory`), using SQLite's online backup API. The copy is a single consistent file,
+   it (or to your `BackupPolicy.directory`), using SQLite's online backup API, along with any `.externalStorage` files. The store copy is a single consistent file,
    even if the store has an un-checkpointed `-wal`.
 4. Run the `preMigration` hook. If it throws, the store is restored (on the
    next launch; see below).
