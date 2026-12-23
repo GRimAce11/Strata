@@ -53,8 +53,11 @@ package struct BackupManager {
         do {
             // Use the SQLite online backup API for a WAL-consistent snapshot.
             // Produces a single, clean .store file — no WAL/SHM companion needed.
+            // `.externalStorage` values live outside it and are copied too.
             let dest = dir.appending(path: storeURL.lastPathComponent)
             try SQLiteStoreBackup.copy(from: storeURL, to: dest)
+            // After the store: every file it references exists by now.
+            try ExternalStorage.copy(from: storeURL, to: dest)
             StrataLog.safety.notice("Backup created at \(dir.path, privacy: .public)")
             return dir
         } catch {
@@ -86,6 +89,10 @@ package struct BackupManager {
                 try fm.removeItem(at: stagedStoreURL)   // left by an interrupted restore
             }
             try fm.copyItem(at: backupDir.appending(path: storeURL.lastPathComponent), to: stagedStoreURL)
+            // Only adds files, so a failure here leaves the live store as it was.
+            try ExternalStorage.restoreMissing(
+                from: backupDir.appending(path: storeURL.lastPathComponent), to: storeURL
+            )
             for url in storeAndCompanions() where fm.fileExists(atPath: url.path) {
                 try fm.removeItem(at: url)
             }

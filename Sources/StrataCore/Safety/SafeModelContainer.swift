@@ -415,6 +415,7 @@ public enum SafeModelContainer {
             // Unlike a raw file copy, this reads the committed state of the
             // live store correctly even when a -wal file is present.
             try SQLiteStoreBackup.copy(from: storeURL, to: copyURL)
+            try ExternalStorage.copy(from: storeURL, to: copyURL)
 
             _ = try await make(
                 for: schema,

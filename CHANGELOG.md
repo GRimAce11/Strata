@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **A restore lost `.externalStorage` data.** Backups copied only the
+  `.store` file, while SwiftData keeps large values in files beside it, so a
+  rollback after a migration that deleted rows brought the rows back without
+  their data. Backups now include those files, restore puts back the missing
+  ones, and `dryRun` runs against a copy that has them. Backups taken by
+  0.13.0 or earlier do not contain them.
+
 ## [0.13.0] — 2026-12-23
 
 ### Added
