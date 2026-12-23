@@ -45,6 +45,29 @@ public func expectMigrationSnapshot<S: VersionedSchema>(
     )
 }
 
+/// Swift Testing version of ``assertSchemaFrozen(_:matches:directory:file:line:)``.
+///
+/// ```swift
+/// @Test func shippedSchemasAreFrozen() {
+///     expectSchemaFrozen(SchemaV1.self)
+/// }
+/// ```
+public func expectSchemaFrozen(
+    _ schema: any VersionedSchema.Type,
+    matches lockFile: String? = nil,
+    directory: URL? = nil,
+    filePath: StaticString = #filePath,
+    sourceLocation: SourceLocation = #_sourceLocation
+) {
+    checkSchemaFrozen(
+        schema,
+        matches: lockFile,
+        directory: directory,
+        sourceFilePath: String(describing: filePath),
+        report: { Issue.record(Comment(rawValue: $0), sourceLocation: sourceLocation) }
+    )
+}
+
 /// Swift Testing version of ``assertObservableState(of:matches:file:line:)``.
 ///
 /// Captures the object's stored properties with ``captureProperties(of:)``

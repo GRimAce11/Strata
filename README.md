@@ -553,6 +553,24 @@ arguments and reports through `Issue.record` instead of `XCTFail`:
 }
 ```
 
+### Frozen schema check
+
+Editing a schema you have already released, often by changing a `@Model` class
+that an old version still points at, leaves your users' stores matching no
+version in the plan. `assertSchemaFrozen` catches that in a test:
+
+```swift
+func test_shippedSchemasAreFrozen() {
+    assertSchemaFrozen(SchemaV1.self)
+    assertSchemaFrozen(SchemaV2.self)
+}
+```
+
+The first run writes `__Snapshots__/SchemaV1.schema.json` and fails; commit the
+file. After that the test fails if the schema's version identifier, entity
+hashes, attributes or relationships change, and says what changed. In Swift
+Testing use `expectSchemaFrozen`.
+
 ### Observable view model assertions
 
 `CapturableObservable` lets you snapshot an `@Observable` view model before and after a migration and assert on its state.
@@ -833,6 +851,7 @@ Items marked **good first issue** are self-contained; see
 - [x] Bounded-memory `Rename` and `Transform` via `spillingAfter:` (#5)
 - [x] Swift Testing variants `expectMigrationSnapshot` and `expectObservableState` (#7)
 - [x] Snapshot assertions fall back to the store's SQLite tables if SwiftData's metadata can't be read (#8)
+- [x] `assertSchemaFrozen` fails a test when a shipped schema is edited
 - [x] `SafeModelContainer.dryRun` — simulate without touching the real store
 - [x] `MigrationTestCase` — fixture, migrate, seed and benchmark helpers
 - [x] `assertMigrationSnapshot` — recorded, byte-stable JSON snapshots

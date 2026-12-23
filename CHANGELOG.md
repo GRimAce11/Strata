@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **`assertSchemaFrozen` / `expectSchemaFrozen`** in `StrataTesting` record a
+  shipped `VersionedSchema` to a JSON file and fail the test when it is later
+  edited. `StrataTesting` now depends on `StrataInspect`.
+
 ### Fixed
 
 - **Pruning could delete another store's backup.** Stores in the same folder

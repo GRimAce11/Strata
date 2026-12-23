@@ -373,7 +373,7 @@ public enum SafeModelContainer {
 
     /// The entity hashes SwiftData records for `schema`, read from an empty
     /// throwaway store. `nil` if it can't be built or read.
-    private static func modelVersionHashes(of schema: any VersionedSchema.Type) -> [String: Data]? {
+    package static func modelVersionHashes(of schema: any VersionedSchema.Type) -> [String: Data]? {
         let directory = FileManager.default.temporaryDirectory
             .appending(path: "strata-hashes-\(UUID().uuidString)", directoryHint: .isDirectory)
         defer { try? FileManager.default.removeItem(at: directory) }
