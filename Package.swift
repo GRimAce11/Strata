@@ -31,7 +31,7 @@ let package = Package(
         ),
         .target(
             name: "StrataTesting",
-            dependencies: ["StrataCore"],
+            dependencies: ["StrataCore", "StrataInspect"],
             path: "Sources/StrataTesting"
         ),
         .target(

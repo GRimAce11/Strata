@@ -1,0 +1,44 @@
+{
+  "entityHashes" : {
+    "Post" : "b5533ac2e629dc5ed9c9fccc574232a618a39a33ca0cb8e230310bb19f787c62"
+  },
+  "schema" : {
+    "entities" : [
+      {
+        "attributes" : [
+          {
+            "isOptional" : false,
+            "isUnique" : false,
+            "name" : "body",
+            "type" : "String"
+          },
+          {
+            "isOptional" : false,
+            "isUnique" : false,
+            "name" : "createdAt",
+            "type" : "Date"
+          },
+          {
+            "isOptional" : false,
+            "isUnique" : true,
+            "name" : "id",
+            "type" : "String"
+          },
+          {
+            "isOptional" : false,
+            "isUnique" : false,
+            "name" : "title",
+            "type" : "String"
+          }
+        ],
+        "name" : "Post",
+        "relationships" : [
+
+        ]
+      }
+    ],
+    "formatVersion" : 1,
+    "name" : "PostsSchemaV1",
+    "versionIdentifier" : "1.0.0"
+  }
+}
