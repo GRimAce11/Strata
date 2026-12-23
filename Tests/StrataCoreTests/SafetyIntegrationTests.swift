@@ -541,4 +541,53 @@ final class SafetyIntegrationTests: XCTestCase, MigrationTestCase {
         XCTAssertNil(MigrationJournal(storeURL: store).findIncompletePlanID())
         XCTAssertTrue(SafeModelContainer.storeIsCurrent(at: store, destination: PostsSchemaV2.self))
     }
+
+    // MARK: - Staged restore
+
+    func test_restore_interrupted_after_staging_is_redone_on_next_launch() throws {
+        let store = try makeV1Store(titles: ["Keep me"])
+        let manager = BackupManager(storeURL: store)
+        let backup = try XCTUnwrap(manager.makeBackup())
+        let journal = MigrationJournal(storeURL: store)
+        journal.append(.migrationStarted(planID: "died", fromVersion: "1.0.0", toVersion: "2.0.0", storeFile: store.lastPathComponent))
+        journal.append(.backupCreated(planID: "died", backupPath: backup.path))
+        journal.append(.rollbackStarted(planID: "died", reason: "test"))
+        // The app died with a half-made copy beside a damaged store.
+        try replaceStore(store, with: try makeV1Store(titles: []))
+        try Data("partial".utf8).write(to: manager.stagedStoreURL)
+
+        try MigrationRecoveryCoordinator(storeURL: store).checkAndRecover()
+
+        // Checked before anything opens the store: no stale -wal or -shm.
+        for sidecar in companions(of: store).dropFirst() {
+            XCTAssertFalse(FileManager.default.fileExists(atPath: sidecar.path), "Stale \(sidecar.lastPathComponent)")
+        }
+        XCTAssertEqual(try v1Titles(at: store), ["Keep me"])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: manager.stagedStoreURL.path))
+        XCTAssertNil(journal.findIncompletePlanID())
+    }
+
+    func test_restore_from_an_unreadable_backup_leaves_the_live_store_alone() throws {
+        let store = try makeV1Store(titles: ["Live"])
+        let manager = BackupManager(storeURL: store)
+        let copy = try XCTUnwrap(manager.makeBackup()).appending(path: store.lastPathComponent)
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: copy.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: copy.path) }
+
+        XCTAssertThrowsError(try manager.restore(from: copy.deletingLastPathComponent()))
+
+        XCTAssertEqual(try v1Titles(at: store), ["Live"])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: manager.stagedStoreURL.path))
+    }
+
+    func test_restore_from_a_backup_folder_without_the_store_leaves_the_live_store_alone() throws {
+        let store = try makeV1Store(titles: ["Live"])
+        let manager = BackupManager(storeURL: store)
+        let backup = try XCTUnwrap(manager.makeBackup())
+        try FileManager.default.removeItem(at: backup.appending(path: store.lastPathComponent))
+
+        XCTAssertThrowsError(try manager.restore(from: backup))
+
+        XCTAssertEqual(try v1Titles(at: store), ["Live"])
+    }
 }

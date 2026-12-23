@@ -21,6 +21,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   even one its next launch had to restore after a failed migration: at once
   with `maxBackups: 1` or `retentionDays: 0`, and after `retentionDays` (7 by
   default) otherwise. It now prunes only folders holding its own store file.
+- **A restore that failed partway could leave no store at all.** Restore
+  deleted the live store before copying the backup in, so a backup that was
+  missing or couldn't be read lost the live store too. It now makes a copy of
+  the backup beside the store before touching any live file. A restore
+  interrupted after that is redone from the same backup at the next `make`,
+  through the journal as before.
+- **A recovery killed while deleting its backup lost the store at the next
+  launch.** The backup folder was left empty with the plan still open, and
+  the next `make` deleted the live store and restored nothing. Recovery now
+  looks for the backup's store file, not just its folder, and closes a plan
+  whose backup is gone without touching the store.
 
 ## [0.12.0] — 2026-12-21
 

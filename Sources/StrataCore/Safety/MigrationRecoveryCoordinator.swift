@@ -77,7 +77,11 @@ package struct MigrationRecoveryCoordinator: Sendable {
         // Restore the backup taken for this plan, never a newer or older one.
         if let path = journal.backupPath(forPlanID: incompletePlanID) {
             let backupURL = URL(fileURLWithPath: path, isDirectory: true)
-            if FileManager.default.fileExists(atPath: backupURL.path) {
+            // Check for the store file, not the folder: a kill while the
+            // backup was being deleted after an earlier restore can leave the
+            // folder empty, and that is no backup.
+            let backupStore = backupURL.appending(path: backupManager.storeURL.lastPathComponent)
+            if FileManager.default.fileExists(atPath: backupStore.path) {
                 StrataLog.safety.notice(
                     "[Strata] Restoring from backup: \(backupURL.path, privacy: .public)"
                 )
